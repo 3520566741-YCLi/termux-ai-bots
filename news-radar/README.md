@@ -100,7 +100,7 @@ BotFather 新建专用机器人 → 拉进讨论群 → 在群里发一句话 �
 ## 命令
 
 ```
-python -m radar run | probe | test-push | ntfy-topic | web | web-url | login-code | login-qr [--json] | export 文件 | import 文件 | demo
+python -m radar run | probe | test-push | ntfy-topic | web | web-url | login-code | login-qr [--json] | mem-approve ID | export 文件 | import 文件 | demo
 ```
 `demo` 用假数据起本地网页（口令 `demo`，DeepSeek/Notion/Telegram 都是假的），给前端调试用：
 `RADAR_DATA=/tmp/rd AI_COUNCIL_HOME=/tmp/rd python -m radar demo`

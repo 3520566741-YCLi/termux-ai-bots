@@ -3,11 +3,11 @@
    - /api/*：永远走网络，不缓存（数据要新、且需要登录）
    - 网页推送：显示通知，点通知打开对应链接 */
 'use strict';
-const VERSION = 'radar-v10';
+const VERSION = 'radar-v11';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
-  'css/base.css', 'css/feed.css', 'css/digest.css', 'css/vault.css', 'css/chat.css', 'css/settings.css', 'css/compose.css',
-  'js/ui.js', 'js/api.js', 'js/mock.js', 'js/compose.js', 'js/less.js', 'js/player.js', 'js/feed.js', 'js/digest.js', 'js/vault.js', 'js/chat.js', 'js/settings.js', 'js/app.js', 'js/live.js',
+  'css/base.css', 'css/feed.css', 'css/digest.css', 'css/vault.css', 'css/chat.css', 'css/settings.css', 'css/compose.css', 'css/welcome.css',
+  'js/ui.js', 'js/api.js', 'js/mock.js', 'js/compose.js', 'js/less.js', 'js/player.js', 'js/feed.js', 'js/digest.js', 'js/vault.js', 'js/chat.js', 'js/settings.js', 'js/app.js', 'js/welcome.js', 'js/live.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

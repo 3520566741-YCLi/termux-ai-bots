@@ -69,6 +69,25 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(json.loads(buf.getvalue())['reason'], 'no_https')
 
 
+class MemLoginQrTests(unittest.TestCase):
+    def setUp(self):
+        use_dir(Path(tempfile.mkdtemp(dir=TMP)))
+        store.init()
+
+    def test_paired_mac_gets_ticket(self):
+        from radar import memory
+        with store.opened() as db:
+            dev = memory.request_pair(db, 'Mac', memory.token_hash('tok-abc'))
+        headers = {'Authorization': 'Bearer tok-abc'}
+        with self.assertRaises(web.ApiError):   # 没批准不给
+            web.mem_post('/api/mem/loginqr', headers, {})
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main.main(['radar', 'mem-approve', dev]), 0)
+        with mock.patch.object(notify, 'web_base', return_value='https://box.example:8443'):
+            res = web.mem_post('/api/mem/loginqr', headers, {})
+        self.assertEqual(web.check_login(res['url'].split('t=')[1]), 'ok')
+
+
 class ChannelTests(unittest.TestCase):
     def setUp(self):
         use_dir(Path(tempfile.mkdtemp(dir=TMP)))

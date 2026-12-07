@@ -807,6 +807,13 @@ def mem_post(path: str, headers, body: dict) -> dict:
         log.info('mem_pair_request device=%s', dev)
         return {'device': dev, 'note': '请在手机网页“我的 → 记忆同步”里点允许'}
     dev = sync_device(headers)
+    if path == '/api/mem/loginqr':
+        # 12-07：已配对的 Mac（Deck 设置 → Tidings）要一张扫码登录票，给新手机/换手机用。只有手机上点过「允许」的设备才能要
+        base = notify.web_base(config.settings())
+        if not base:
+            raise ApiError('这台 Tidings 还没有手机能打开的 HTTPS 地址（先开 tailscale serve）', 409)
+        log.info('mem_loginqr device=%s', dev['id'])
+        return {'url': f'{base}/login?t={new_ticket()}', 'expires': int(time.time()) + TICKET_TTL}
     if path == '/api/mem/event':
         try:
             with store.opened() as db:
@@ -998,7 +1005,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(429, {'error': '登录码输错太多次，10 分钟后再试（用长口令链接不受影响）'})
                 log.info('login_fail via=form len=%d', len(given.strip()))
                 return self.json(403, {'error': '口令或登录码不对（登录码 10 分钟内有效、只能用一次）'})
-            if url.path in ('/api/mem/pair', '/api/mem/sync', '/api/mem/event', '/api/mem/audio'):
+            if url.path in ('/api/mem/pair', '/api/mem/sync', '/api/mem/event', '/api/mem/audio', '/api/mem/loginqr'):
                 return self.json(200, mem_post(url.path, self.headers, body))
             if not self.authed():
                 return self.json(401, {'error': '请先登录'})

@@ -8,6 +8,7 @@
   python -m radar web-url        显示手机网页的登录链接（带口令，别外传）
   python -m radar login-code     给一个 6 位一次性登录码（10 分钟有效，用一次就失效），在手机登录页手打
   python -m radar login-qr       显示扫码登录二维码（10 分钟有效，用一次就失效）；--json 给 Deck 用
+  python -m radar mem-approve ID 在本机直接批准 Mac 的记忆同步配对（同一台 Mac 装 Deck 和 Tidings 时，Deck 自动调用；不用去手机点）
   python -m radar export 文件    把收藏、关注、少推规则、设置、记忆打包，搬到另一台机器（不含登录口令）
   python -m radar import 文件    在新机器上导入（先停服务；原数据先备份到 backups/，不删除）
   python -m radar demo           用假数据起一个本地网页（只用于前端调试；RADAR_DATA 必须是空目录）
@@ -110,7 +111,8 @@ def import_data(src: str) -> int:
     import shutil
     import tarfile
     if (config.DATA / 'heartbeat').exists() and time.time() - (config.DATA / 'heartbeat').stat().st_mtime < 180:
-        print('Tidings 服务好像还在跑，先停掉它再导入（Linux：systemctl --user stop tidings tidings-web；Mac：在 Deck 里关掉 Tidings）。')
+        print('Tidings 服务好像还在跑，先停掉它再导入。Linux：systemctl --user stop tidings tidings-web；'
+              'Mac：launchctl bootout gui/$(id -u)/com.deckfamily.tidings 和 com.deckfamily.tidings-web（或在 Deck 设置 → Tidings 里点「停用」）。')
         return 2
     with tarfile.open(src, 'r:gz') as tar:
         members = []
@@ -237,6 +239,13 @@ def main(argv: list) -> int:
         return 0
     if cmd == 'login-qr':
         return login_qr('--json' in argv[2:])
+    if cmd == 'mem-approve':
+        dev = argv[2] if len(argv) > 2 else ''
+        store.init()
+        with store.opened() as db:
+            n = db.execute('UPDATE devices SET approved=1 WHERE id=? AND approved=0', (dev,)).rowcount
+        print('已批准' if n else '没有这个待批准的设备（10 分钟没批准会作废，重新配对一次）')
+        return 0 if n else 2
     if cmd in ('export', 'import'):
         if len(argv) < 3:
             print(f'用法：python -m radar {cmd} 文件名.tar.gz')
