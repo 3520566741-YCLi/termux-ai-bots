@@ -14,7 +14,7 @@ import httpx
 
 from datetime import datetime
 
-from . import config, digest, images, llm, notify, scorer, store
+from . import config, digest, images, less, llm, notify, scorer, store
 from .sources import Source, build_sources, run_source
 from .text import fingerprint, match_watch, similar
 
@@ -22,6 +22,7 @@ log = logging.getLogger('radar')
 OLD_FOR_LLM = 3 * 3600
 FRESH_FOR_PUSH = 45 * 60
 DUP_WINDOW = 6 * 3600
+BATCH_WAIT = 45   # 普通消息最多攒 45 秒凑一批
 
 
 class Engine:
@@ -123,15 +124,29 @@ class Engine:
                               (limit,)).fetchall()
             return [dict(r) for r in rows]
 
-    async def score_pending(self) -> int:
+    def worth_waiting(self, items: list, now: float) -> bool:
+        """省钱：非关注、非紧急的普通消息攒到一批（20 条）或最早一条等了 45 秒再打分；关注的、A 级官方、带紧急词的立刻打。"""
+        fresh = [it for it in items if not (it['baseline'] or now - it['published'] > OLD_FOR_LLM)]
+        if not fresh or len(fresh) >= scorer.BATCH:
+            return False
+        if any(it.get('matched') or it.get('tier') == 'A' or scorer.has_any(it['title'] + ' ' + (it.get('body') or '')[:200],
+                                                                             scorer.URGENT_WORDS) for it in fresh):
+            return False
+        return now - min(it['fetched'] for it in fresh) < BATCH_WAIT
+
+    async def score_pending(self, force: bool = False) -> int:
         items = self._pending()
         if not items:
             return 0
         now = time.time()
+        if not force and self.worth_waiting(items, now):
+            return 0
         # 启动时的积压和发布超过 3 小时的旧消息：只用规则打分，不花钱也不推送
         old = [it for it in items if it['baseline'] or now - it['published'] > OLD_FOR_LLM]
         fresh = [it for it in items if not (it['baseline'] or now - it['published'] > OLD_FOR_LLM)]
         results = scorer.rule_results(old) if old else {}
+        local, fresh = scorer.prefilter(fresh)   # 噪音、点位播报本地打分，不花 DeepSeek
+        results.update(local)
         with store.opened() as db:
             settings = store.get_settings(db)
             used = store.usage_today(db).get('score', {}).get('n', 0)
@@ -156,16 +171,18 @@ class Engine:
                     self.llm_failed(e)
                     return scorer.finalize(batch, {})
             with store.opened() as db:
-                store.bump_usage(db, 'score', usage['in'], usage['out'])
+                store.bump_usage(db, 'score', usage['in'], usage['out'], usage.get('hit', 0))
             return scorer.finalize(batch, got)
 
         for part in await asyncio.gather(*(one(b) for b in scorer.batches(fresh))):
             results.update(part)
         with store.opened() as db:
+            less.apply(db, items, results)   # 「这类以后少推」：命中的降一档、不推送
             for item_id, r in results.items():
-                db.execute('UPDATE items SET score=?, rumor=?, tickers=?, summary=?, event=?, scored_by=? WHERE id=?',
+                db.execute('UPDATE items SET score=?, rumor=?, tickers=?, summary=?, event=?, scored_by=?, '
+                           'less=?, score0=? WHERE id=?',
                            (r['score'], r['rumor'], r['tickers'], r['summary'], r.get('event', ''), r['scored_by'],
-                            item_id))
+                            r.get('less', 0), r.get('score0'), item_id))
         await self.maybe_push([it for it in items if it['id'] in results], results)
         return len(results)
 
@@ -174,6 +191,15 @@ class Engine:
         events = events or {}
         if it.get('baseline') or it['score'] < int(settings['push_threshold']):
             return False
+        if it.get('less'):
+            return False   # 用户说过这类以后少推
+        moment = digest.push_moment(settings, datetime.now(llm.BJ))
+        if moment == 'quiet':
+            # 勿扰时段：只有关注标的的 5 分大事（且用户允许）才叫醒他
+            if not (settings.get('quiet_major') and it.get('matched') and it['score'] >= 5):
+                return False
+        elif moment == 'calm' and it['score'] < int(settings.get('calm_min') or 5):
+            return False   # 日报时刻之外只推大事，其余攒进下一期
         if not it.get('matched') and it['score'] < int(settings['push_unwatched_min']):
             return False
         if now - it['published'] > OLD_FOR_LLM:
@@ -295,7 +321,7 @@ class Engine:
             it['summary'] = res['summary']
         it['headline'], it['keypoint'] = res.get('headline', ''), res.get('keypoint', '')
         with store.opened() as db:
-            store.bump_usage(db, 'verify', usage['in'], usage['out'])
+            store.bump_usage(db, 'verify', usage['in'], usage['out'], usage.get('hit', 0))
             if res['confirmed']:
                 it['rumor'] = 0
             db.execute('UPDATE items SET rumor=?, reason=?, summary=?, headline=?, keypoint=? WHERE id=?',
@@ -378,8 +404,10 @@ class Engine:
                 n, last = tried.get(key, (0, 0.0))
                 if slot and n < 3 and time.time() - last > 600 and self.llm_ok():
                     tried[key] = (n + 1, time.time())
-                    await asyncio.to_thread(digest.generate, self.env, slot)
+                    d = await asyncio.to_thread(digest.generate, self.env, slot)
                     tried[key] = (3, time.time())   # 成功了就不再试
+                    if settings.get('digest_push') and d:
+                        await notify.push_digest(self.client, self.env, d, list(settings['channels']))
                 if len(tried) > 50:
                     tried.clear()
             except llm.LLMError as e:

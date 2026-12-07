@@ -110,6 +110,7 @@
       pendingCard(st),
       heroCard(st),
       pushSection(st, v),
+      rhythmSection(v),
       memorySection(st),
       ntfySection(st),
       webpushSection(st, v),
@@ -180,8 +181,49 @@
           ? switchRow('phone', 'var(--green)', '网页推送', null, ch.includes('webpush'), on => setChannel('webpush', on))
           : switchRow('phone', 'var(--green)', '网页推送', webpushWhy(), false, () => {}, { disabled: true }),
         testBtn, testRes),
-      el('p.section-f', !ch.length ? '两个渠道都关了，重要消息不会推到手机。' : '关注的标的达到门槛就推；不在关注里的消息要达到第二个分数才推。'),
+      el('p.section-f', !ch.length ? '两个渠道都关了，重要消息不会推到手机。'
+        : v.calm !== false ? '「固定时刻」开着：日报时刻之外只推 5 分的大事，上面的门槛在关掉固定时刻后生效。'
+          : '关注的标的达到门槛就推；不在关注里的消息要达到第二个分数才推。'),
     ];
+  }
+  // 固定时刻（12-07）：早上三件事、中午和晚上日报；其余时间只推大事，夜里勿扰；Mac 事件；少推清单
+  const QUIET_PRESETS = [['22:30', '07:00'], ['23:00', '07:30'], ['00:00', '07:00'], ['22:00', '08:00']];
+  function rhythmSection(v) {
+    const q = Array.isArray(v.quiet) && v.quiet.length === 2 ? v.quiet : null;
+    const quietRow = el('button.row.has-icon.press-row', { type: 'button', onclick: () => openQuiet(q) },
+      rowIcon('moon', 'var(--indigo)'), el('span.grow.label', '勿扰时段'),
+      el('span.value.tnum', q ? q[0] + '–' + q[1] : '关闭'), chev());
+    const lessRow = el('button.row.has-icon.press-row', { type: 'button', onclick: () => R.less && R.less.openList() },
+      rowIcon('less', 'var(--gray, #8E8E93)'), el('div.grow', el('div.label', '少推清单'), el('div.sub', '在快讯详情里点「这类少推」加进来')), chev());
+    return [
+      el('h2.section-h', '固定时刻'),
+      el('div.list',
+        switchRow('sun', 'var(--orange)', '日报时刻之外只推大事', '早上三件事、中午和晚上日报；其余时间只推 5 分', v.calm !== false, on => change('calm', on)),
+        quietRow,
+        switchRow('star', 'var(--red)', '勿扰时也推关注的大事', '关注标的的 5 分消息照样叫醒你', v.quiet_major !== false, on => change('quiet_major', on)),
+        switchRow('bell', 'var(--purple)', '日报出来时提醒', null, v.digest_push !== false, on => change('digest_push', on)),
+        switchRow('laptop', 'var(--teal)', 'Mac 上的重要事件', 'Agent 做完、磁盘快满；只推这两类', v.mac_push !== false, on => change('mac_push', on)),
+        lessRow),
+      el('p.section-f', '勿扰时段里没推的消息，第二天早上的三件事会帮你捋一遍。'),
+    ];
+  }
+  function openQuiet(q) {
+    let sh;
+    const pick = val => { sh.close(); change('quiet', val, true); };
+    const cur = q ? q.join('–') : '';
+    const opt = (a, b) => {
+      const on = cur === a + '–' + b;
+      return el('button.row.press-row', { type: 'button', 'aria-current': on ? 'true' : null, onclick: () => pick([a, b]) },
+        el('span.grow.label.tnum', a + ' – 第二天 ' + b), on ? R.icon('check', 'sm st-tint') : null);
+    };
+    sh = R.sheet({
+      title: '勿扰时段',
+      body: el('div',
+        el('p.st-sheet-lead', '这段时间不推送（可以在上一页设置关注标的的大事照推）。北京时间。'),
+        el('div.list.st-in-sheet', QUIET_PRESETS.map(([a, b]) => opt(a, b))),
+        el('div.list.st-in-sheet', { style: { marginTop: '16px' } },
+          el('button.row.press-row', { type: 'button', onclick: () => pick([]) }, el('span.grow.label' + (q ? '.st-danger' : ''), '关闭勿扰'), !q ? R.icon('check', 'sm st-tint') : null))),
+    });
   }
   // 网页推送只有“从主屏幕打开 + 允许通知 + 这台设备已订阅”才可能送到
   function webpushReady() {

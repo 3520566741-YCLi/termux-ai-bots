@@ -405,7 +405,7 @@ class DigestTests(unittest.TestCase):
             d = digest.generate({'DEEPSEEK_API_KEY': 'k'}, slot='07:30')
         finally:
             llm.chat_json = old
-        self.assertTrue(d['title'].endswith('早报'))
+        self.assertTrue(d['title'].endswith('今日三件事'))
         self.assertIn(ids[1], d['refs'])
 
 

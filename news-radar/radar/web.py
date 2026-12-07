@@ -20,17 +20,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import assistant, config, digest, draft, images, llm, memory, notify, notion, store
+from . import assistant, config, digest, draft, images, less, llm, macbridge, memory, notify, notion, store
 from .sources import build_sources
 
 log = logging.getLogger('radar')
 WEB_DIR = Path(__file__).resolve().parents[1] / 'web'
 COOKIE = 'radar'
 MAX_BODY = 64 * 1024
+AUDIO_BODY = 9 * 1024 * 1024
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 # 元 / 百万 token（DeepSeek 非高峰价，粗估；高峰 ×2）
-PRICE_IN, PRICE_OUT = 1.0, 4.0
+# deepseek-flash 每百万 token 的人民币价（高峰/半价取中间，估算用）：缓存未命中、命中、输出
+PRICE_IN, PRICE_HIT, PRICE_OUT = 1.5, 0.03, 6.0
 
 _fails: list = []
 _fail_lock = threading.Lock()
@@ -169,7 +171,7 @@ def item_out(r: dict, notion_links: dict = None) -> dict:
             'reason': r['reason'], 'late_minutes': late, 'notion_url': (notion_links or {}).get(str(r['id']), ''),
             'image': f'/img/{r["image"]}' if r.get('image') else '', 'image_w': r.get('image_w') or 0,
             'image_h': r.get('image_h') or 0, 'saved': r.get('saved'), 'note': r.get('save_note') or '',
-            'slim': bool(r.get('trimmed'))}
+            'slim': bool(r.get('trimmed')), 'less': int(r.get('less') or 0)}
 
 
 def feed(q: dict) -> dict:
@@ -195,6 +197,8 @@ def feed(q: dict) -> dict:
     if market:
         sql += ' AND market = ?'
         args.append(market)
+    if not text and not after:
+        sql += ' AND less != -1'   # 「只是这一条不感兴趣」的从信息流里藏起来（搜索还能搜到）
     if arg('watched') == '1':
         sql += ' AND matched != ""'
     if arg('pushed') == '1':
@@ -229,6 +233,9 @@ def pulse() -> dict:
         saved_n = db.execute('SELECT COUNT(*), COALESCE(MAX(saved), 0) FROM items WHERE saved IS NOT NULL').fetchone()
         dig = db.execute('SELECT COALESCE(MAX(id), 0) FROM digests').fetchone()[0]
         chat = db.execute('SELECT COALESCE(MAX(id), 0) FROM chat').fetchone()[0]
+        mac = db.execute('SELECT COALESCE(MAX(id), 0) FROM mac_events').fetchone()[0]
+        aud = db.execute("SELECT COUNT(*) FROM digests WHERE audio != ''").fetchone()[0]
+        lr = db.execute('SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(hits), 0) FROM less_rules').fetchone()
         # 设置/关注/静音/记忆/待批准设备：只在用户或 Mac 同步改动时变，心跳不算
         st = [db.execute('SELECT group_concat(k || "=" || v, ";") FROM (SELECT k, v FROM settings ORDER BY k)').fetchone()[0],
               db.execute('SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(length(symbols) + length(keywords)), 0) FROM watch').fetchone(),
@@ -240,7 +247,8 @@ def pulse() -> dict:
         env_m = 0
     status_v = hashlib.sha1(json.dumps([[tuple(x) if x is not None and not isinstance(x, str) else x for x in st], env_m, saved_n[0]]).encode()).hexdigest()[:12]
     feed_v = '%d.%d.%d.%d.%d.%d' % (top, r[0], r[1], r[2], r[3], r[4])
-    return {'feed': feed_v, 'top': top, 'saved': '%d.%d' % (saved_n[0], int(saved_n[1])), 'digest': dig, 'chat': chat, 'status': status_v}
+    return {'feed': feed_v, 'top': top, 'saved': '%d.%d' % (saved_n[0], int(saved_n[1])), 'digest': '%d.%d' % (dig, aud),
+            'chat': chat, 'status': status_v, 'mac': mac, 'less': '%d.%d.%d' % tuple(lr)}
 
 
 def pulse_etag(p: dict) -> str:
@@ -293,7 +301,31 @@ def digest_out(d: dict) -> dict:
         links = store.saved_refs(db, 'notion', 'digest', [d['id']])
     refs = {str(k): dict(v, source_label=labels().get(v['source'], v['source'])) for k, v in d['refs'].items()}
     return {'id': d['id'], 'title': d['title'], 'created': d['created'], 'n_items': d['n_items'], 'data': d['data'],
-            'refs': refs, 'notion_url': links.get(str(d['id']), '')}
+            'refs': refs, 'notion_url': links.get(str(d['id']), ''),
+            'audio': f'/audio/{d["audio"]}' if d.get('audio') else '', 'audio_by': d.get('audio_by') or ''}
+
+
+def today() -> dict:
+    """「今天」页：今天的几期（早上三件事、午报、晚报）、节奏、Mac 消息。"""
+    from datetime import datetime
+    now_bj = datetime.now(llm.BJ)
+    day = now_bj.strftime('%Y-%m-%d')
+    with store.opened() as db:
+        settings = store.get_settings(db)
+        rows = [dict(r) for r in db.execute('SELECT id, slot, title, created FROM digests WHERE day=? ORDER BY id', (day,))]
+        mac = macbridge.recent_events(db)
+    slots = []
+    for sl in settings.get('digest_slots') or []:
+        got = next((r for r in reversed(rows) if r['slot'] == sl), None)
+        slots.append({'slot': sl, 'name': '三件事' if digest.is_morning(sl) else digest.slot_name(sl),
+                      'digest_id': got['id'] if got else None})
+    latest = digest.get(rows[-1]['id']) if rows else digest.get()
+    morning = next((r for r in rows if r['slot'] and digest.is_morning(r['slot'])), None)
+    three = digest.get(morning['id']) if morning and (not latest or morning['id'] != latest['id']) else None
+    return {'now': time.time(), 'day': day, 'moment': digest.push_moment(settings, now_bj),
+            'quiet': settings.get('quiet') or [], 'calm': bool(settings.get('calm')),
+            'slots': slots, 'digest': digest_out(latest) if latest else {},
+            'three': digest_out(three) if three else None, 'mac': mac}
 
 
 def status(env: dict) -> dict:
@@ -317,6 +349,7 @@ def status(env: dict) -> dict:
                  'pushed': db.execute('SELECT COUNT(*) FROM items WHERE pushed > ?', (day0,)).fetchone()[0]}
     tin = sum(u['in'] for u in usage.values())
     tout = sum(u['out'] for u in usage.values())
+    thit = sum(u.get('hit', 0) for u in usage.values())
     _pem, pub = notify.vapid_keys()
     server, topic = notify.ntfy_target(env)
     return {
@@ -326,7 +359,8 @@ def status(env: dict) -> dict:
                      'ok_ago': int(now - state[s.name]['ok']) if state.get(s.name, {}).get('ok') else None,
                      'error': state.get(s.name, {}).get('err', ''), 'fails': state.get(s.name, {}).get('fails', 0),
                      'count': state.get(s.name, {}).get('count', 0)} for s in srcs],
-        'usage': {'today_tokens': tin + tout, 'cost_cny': round((tin * PRICE_IN + tout * PRICE_OUT) / 1e6, 2),
+        'usage': {'today_tokens': tin + tout, 'calls': sum(u['n'] for u in usage.values()), 'cache_hit_tokens': thit,
+                  'cost_cny': round(((tin - thit) * PRICE_IN + thit * PRICE_HIT + tout * PRICE_OUT) / 1e6, 2),
                   'by_kind': usage},
         'settings': settings, 'watch': watch,
         'ntfy': {'subscribe_url': f'{server}/{topic}'},
@@ -461,12 +495,21 @@ def do_chat(env: dict, body: dict) -> dict:
     text = _str(body.get('text'), 1000)
     if not text:
         raise ApiError('说点什么吧')
-    return assistant.reply(env, text)
+    item_id = body.get('item_id')
+    return assistant.reply(env, text, _int(item_id) if item_id else 0)
 
 
 @heavy
 def do_generate(env: dict) -> dict:
     return digest_out(digest.generate(env, manual=True))
+
+
+def do_less_options(env: dict, body: dict) -> dict:
+    try:
+        with store.opened() as db:
+            return less.options(db, env, _int(body.get('item_id')))
+    except ValueError as e:
+        raise ApiError(str(e), 404)
 
 
 @heavy
@@ -581,6 +624,28 @@ def handle_post(path: str, body: dict) -> dict:
         if not n:
             raise ApiError('找不到这台设备', 404)
         return {'ok': True}
+    if path == '/api/less/options':
+        return do_less_options(env, body)
+    if path == '/api/less/add':
+        kind = body.get('kind')
+        try:
+            with store.opened() as db:
+                r = less.add(db, kind, _str(body.get('value'), 400), _str(body.get('label'), 40),
+                             _int(body.get('item_id')) if body.get('item_id') else 0)
+        except ValueError as e:
+            raise ApiError(str(e))
+        return {'rule': {k: r.get(k) for k in ('id', 'kind', 'label', 'hits')}}
+    if path == '/api/less/remove':
+        try:
+            with store.opened() as db:
+                less.remove(db, _int(body.get('id')))
+        except ValueError as e:
+            raise ApiError(str(e), 404)
+        return {'ok': True}
+    if path == '/api/less/undo_item':
+        with store.opened() as db:
+            less.undo_item(db, _int(body.get('item_id')))
+        return {'ok': True}
     if path == '/api/config/clear':
         what = body.get('what')
         if what == 'notion':
@@ -613,6 +678,12 @@ def handle_get(path: str, q: dict) -> dict:
         return digest_out(d)
     if path == '/api/saved':
         return saved_list(q)
+    if path == '/api/today':
+        return today()
+    if path == '/api/less':
+        with store.opened() as db:
+            return {'rules': [{k: r[k] for k in ('id', 'kind', 'label', 'hits', 'created', 'last_hit')}
+                              for r in less.rules(db)]}
     if path == '/api/digests':
         return {'items': digest.history()}
     if path == '/api/chat':
@@ -640,6 +711,41 @@ def sync_device(headers):
 
 def mem_get(headers, q: dict) -> dict:
     sync_device(headers)
+    return _mem_changes(q)
+
+
+def bridge_get(path: str, headers, q: dict) -> dict:
+    """Mac（Deck）拉手机收藏和口播任务。"""
+    sync_device(headers)
+    with store.opened() as db:
+        if path == '/api/mem/saved':
+            try:
+                since = float((q.get('since') or ['0'])[0] or 0)
+            except ValueError:
+                raise ApiError('since 不对')
+            return {'now': time.time(), 'items': macbridge.saved_since(db, since), 'ids': macbridge.saved_ids(db)}
+        if path == '/api/mem/tasks':
+            return {'audio': macbridge.audio_tasks(db)}
+    raise ApiError('没有这个接口', 404)
+
+
+def _push_mac_event(ev: dict, channels: list) -> None:
+    import asyncio
+
+    import httpx
+
+    async def go():
+        async with httpx.AsyncClient() as client:
+            await notify.push_text(client, config.settings(), ('✅ ' if ev['kind'] == 'agent_done' else '⚠️ ') + ev['title'],
+                                   ev['body'] or '详情在 Deck 上看', '/#today', channels,
+                                   priority=4 if ev['kind'] == 'disk_low' else 3, tag='mac_' + ev['kind'])
+    try:
+        asyncio.run(go())
+    except Exception as e:
+        log.warning('mac_push_error error=%s', type(e).__name__)
+
+
+def _mem_changes(q: dict) -> dict:
     try:
         since = float((q.get('since') or ['0'])[0] or 0)
     except ValueError:
@@ -658,6 +764,22 @@ def mem_post(path: str, headers, body: dict) -> dict:
         log.info('mem_pair_request device=%s', dev)
         return {'device': dev, 'note': '请在手机网页“我的 → 记忆同步”里点允许'}
     dev = sync_device(headers)
+    if path == '/api/mem/event':
+        try:
+            with store.opened() as db:
+                res = macbridge.record_event(db, dev['id'], body)
+        except ValueError as e:
+            raise ApiError(str(e))
+        if res['push']:   # 推送放后台，不拖慢 Mac 的同步小程序
+            threading.Thread(target=_push_mac_event, args=(res['event'], res['channels']), daemon=True).start()
+        return {'ok': True, 'pushed': res['push'], 'note': res.get('note', '')}
+    if path == '/api/mem/audio':
+        try:
+            with store.opened() as db:
+                name = macbridge.save_audio(db, body)
+        except ValueError as e:
+            raise ApiError(str(e))
+        return {'ok': True, 'audio': name}
     items = body.get('items') or []
     if not isinstance(items, list):
         raise ApiError('items 不对')
@@ -739,6 +861,32 @@ class Handler(BaseHTTPRequestHandler):
         ctype = {'jpg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp', 'gif': 'image/gif'}[name.rsplit('.', 1)[1]]
         self.send(200, path.read_bytes(), ctype, cache='private, max-age=604800, immutable')
 
+    def audio(self, name: str) -> None:
+        """日报口播 m4a。iPhone 播放媒体一定会发 Range 请求，必须回 206，否则锁屏播放、拖动进度都不行。"""
+        if not self.authed():
+            return self.send(401, b'', 'text/plain')
+        if not macbridge.AUDIO_NAME_RE.match(name):
+            return self.send(404, b'', 'text/plain')
+        path = macbridge.audio_dir() / name
+        if not path.is_file():
+            return self.send(404, b'', 'text/plain')
+        data = path.read_bytes()
+        size = len(data)
+        rng = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', '').strip())
+        headers = {'Accept-Ranges': 'bytes'}
+        cache = 'private, max-age=86400'
+        if rng and (rng.group(1) or rng.group(2)):
+            if rng.group(1):
+                start = int(rng.group(1))
+                end = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+            else:   # bytes=-500：最后 500 字节
+                start, end = max(0, size - int(rng.group(2))), size - 1
+            if start >= size or start > end:
+                return self.send(416, b'', 'text/plain', {'Content-Range': f'bytes */{size}'})
+            headers['Content-Range'] = f'bytes {start}-{end}/{size}'
+            return self.send(206, data[start:end + 1], 'audio/mp4', headers, cache)
+        return self.send(200, data, 'audio/mp4', headers, cache)
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -755,6 +903,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(303, b'', 'text/plain', {'Location': '/?auth=' + res})
             if url.path == '/api/mem/sync':
                 return self.json(200, mem_get(self.headers, parse_qs(url.query)))
+            if url.path in ('/api/mem/saved', '/api/mem/tasks'):
+                return self.json(200, bridge_get(url.path, self.headers, parse_qs(url.query)))
+            if url.path.startswith('/audio/'):
+                return self.audio(url.path[7:])
             if url.path == '/api/pulse':
                 if not self.authed():
                     return self.json(401, {'error': '请先登录'})
@@ -785,7 +937,8 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get('Content-Length') or 0)
             except ValueError:
                 return self.json(400, {'error': '请求不对'})
-            if length < 0 or length > MAX_BODY:   # 负数会让 read() 一直读到断开
+            cap = AUDIO_BODY if url.path == '/api/mem/audio' else MAX_BODY   # 口播音频（base64）单独放宽
+            if length < 0 or length > cap:   # 负数会让 read() 一直读到断开
                 return self.json(413, {'error': '内容太长'})
             try:
                 body = json.loads(self.rfile.read(length) or b'{}')
@@ -802,7 +955,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(429, {'error': '登录码输错太多次，10 分钟后再试（用长口令链接不受影响）'})
                 log.info('login_fail via=form len=%d', len(given.strip()))
                 return self.json(403, {'error': '口令或登录码不对（登录码 10 分钟内有效、只能用一次）'})
-            if url.path in ('/api/mem/pair', '/api/mem/sync'):
+            if url.path in ('/api/mem/pair', '/api/mem/sync', '/api/mem/event', '/api/mem/audio'):
                 return self.json(200, mem_post(url.path, self.headers, body))
             if not self.authed():
                 return self.json(401, {'error': '请先登录'})

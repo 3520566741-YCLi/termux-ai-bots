@@ -9,7 +9,7 @@ import json
 import time
 from datetime import datetime
 
-from . import config, digest, llm, memory, notion, store
+from . import config, digest, less, llm, memory, notion, store
 
 MAX_ROUNDS = 4
 
@@ -21,6 +21,8 @@ SYSTEM = '''你是 Vesper，Mitchell 的私人助手。你同时住在他 Mac �
 - Tidings 24 小时抓股票和加密货币快讯，DeepSeek 打 1~5 分，重要的用 ntfy 推到他手机。你可以查看/增加/删除关注标的、改推送门槛和静音、
   查最近的消息（search_news）、看最新日报、收藏资讯（save_item，没收藏的第二天只剩标题和链接）、把真正要长期留的存到 Notion。
 - 加关注时尽量补全：股票代码（美股如 AAPL、港股如 0700.HK、A 股如 600519.SH）、币种代码，以及中英文关键词（公司名、简称、CEO 名字、主要产品）。
+- 他说“这类以后少推/别推这种”时用 less_add（先 less_list 看有没有重复）；问“为什么最近没推某某”时看看 less_list。
+- 固定时刻：每天 07:30「今日三件事」、12:30 午报、21:00 晚报；其余时间只推大事，勿扰时段不推（update_settings 的 calm/quiet）。
 - 删关注、改门槛这类改动直接做（都能改回来），做完说一句怎么改回。
 - 长期记忆：他告诉你的稳定信息（偏好、习惯、决定、身边的人、在做的项目、对你的要求、投资偏好）用 memory_save 记下来，一条只记一件事，
   用第三人称写（如「Mitchell 不碰港股」）；和已有记忆重复或冲突时用 memory_update 改那一条；他说忘掉、或过时了用 memory_delete。
@@ -55,7 +57,25 @@ TOOLS = [
             'push_unwatched_min': {'type': 'integer', 'minimum': 1, 'maximum': 5, 'description': '不在关注列表的消息几分以上推送'},
             'max_push_per_hour': {'type': 'integer', 'minimum': 1, 'maximum': 60},
             'mute_minutes': {'type': 'integer', 'minimum': 0, 'maximum': 1440, 'description': '静音多少分钟，0 = 取消静音'},
-            'digest_enabled': {'type': 'boolean', 'description': '每天定时日报开关'}}}}},
+            'digest_enabled': {'type': 'boolean', 'description': '每天定时日报开关'},
+            'calm': {'type': 'boolean', 'description': '固定时刻模式：日报时刻之外只推大事'},
+            'quiet': {'type': 'array', 'items': {'type': 'string'}, 'description': '勿扰时段 [开始, 结束]，如 ["22:30","07:00"]，[] = 关闭'},
+            'quiet_major': {'type': 'boolean', 'description': '勿扰时段里关注标的的 5 分大事是否照推'},
+            'digest_push': {'type': 'boolean', 'description': '日报出来时是否推提醒'},
+            'mac_push': {'type': 'boolean', 'description': 'Mac 上的重要事件（Agent 做完、磁盘快满）是否推到手机'}}}}},
+    {'type': 'function', 'function': {'name': 'less_list', 'description': '看「少推清单」：用户说过以后少推的规则和各挡掉了多少条',
+                                      'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'less_add', 'description': '加一条「以后少推」规则：命中的消息降一档、不推送（5 分大事照推）',
+        'parameters': {'type': 'object', 'required': ['kind', 'label'], 'properties': {
+            'kind': {'type': 'string', 'enum': ['ticker', 'topic', 'source']},
+            'ticker': {'type': 'string', 'description': 'kind=ticker 时：代码或关注名，如 TSLA'},
+            'keywords': {'type': 'array', 'items': {'type': 'string'}, 'description': 'kind=topic 时：标题里会出现的关键词'},
+            'source': {'type': 'string', 'description': 'kind=source 时：来源名'},
+            'label': {'type': 'string', 'description': '给用户看的说明，如 特斯拉的例行消息'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'less_remove', 'description': '撤回一条少推规则（被它降过分的消息恢复原分）',
+        'parameters': {'type': 'object', 'required': ['id'], 'properties': {'id': {'type': 'integer'}}}}},
     {'type': 'function', 'function': {
         'name': 'search_news', 'description': '查最近的资讯（已去重），按时间倒序',
         'parameters': {'type': 'object', 'properties': {
@@ -122,6 +142,32 @@ def apply_settings(db, args: dict) -> list:
                 continue
         store.set_setting(db, 'digest_slots', sorted(set(slots)))
         changes.append('日报时间改为 ' + ('、'.join(sorted(set(slots))) or '无'))
+    flags = {'calm': ('打开固定时刻（日报时刻之外只推大事）', '关闭固定时刻'),
+             'quiet_major': ('勿扰时段里关注标的的 5 分大事照推', '勿扰时段里什么都不推'),
+             'digest_push': ('每期日报出来时提醒', '日报出来不再提醒'),
+             'mac_push': ('Mac 上的重要事件推到手机', 'Mac 上的事件不再推到手机')}
+    for key, (on, off) in flags.items():
+        if args.get(key) is not None:
+            store.set_setting(db, key, bool(args[key]))
+            changes.append(on if args[key] else off)
+    if args.get('calm_min') is not None:
+        v = max(3, min(5, int(args['calm_min'])))
+        store.set_setting(db, 'calm_min', v)
+        changes.append(f'日报时刻之外只推 {v} 分以上')
+    if args.get('quiet') is not None:
+        q = args['quiet']
+        if q in ([], None, '', False):
+            store.set_setting(db, 'quiet', [])
+            changes.append('关闭勿扰时段')
+        else:
+            try:
+                a, b = (f'{int(x.split(":")[0]):02d}:{int(x.split(":")[1]):02d}' for x in list(q)[:2])
+                if not all(0 <= int(t[:2]) < 24 and 0 <= int(t[3:]) < 60 for t in (a, b)) or a == b:
+                    raise ValueError
+            except (ValueError, TypeError, AttributeError, IndexError):
+                raise ValueError('勿扰时段格式是 ["22:30", "07:00"]')
+            store.set_setting(db, 'quiet', [a, b])
+            changes.append(f'勿扰时段 {a}–{b}')
     if args.get('channels') is not None:
         ch = [c for c in args['channels'] if c in store.CHANNELS]
         store.set_setting(db, 'channels', ch)
@@ -154,11 +200,38 @@ def run_tool(env: dict, name: str, args: dict, changes: list):
     if name == 'update_settings':
         # 聊天只能改工具说明里列出的这几项（推送渠道、日报时间只能在设置页手动改），静音最多 24 小时
         args = {k: args[k] for k in ('push_threshold', 'push_unwatched_min', 'max_push_per_hour', 'mute_minutes',
-                                     'digest_enabled') if k in args}
+                                     'digest_enabled', 'calm', 'quiet', 'quiet_major', 'digest_push', 'mac_push')
+                if k in args}
         with store.opened() as db:
-            done = apply_settings(db, args)
+            try:
+                done = apply_settings(db, args)
+            except ValueError as e:
+                return {'error': str(e)}
         changes += done
         return {'ok': True, 'changes': done}
+    if name == 'less_list':
+        with store.opened() as db:
+            return {'rules': [{'id': r['id'], 'label': r['label'], 'kind': r['kind'], 'hits': r['hits']}
+                              for r in less.rules(db)]}
+    if name == 'less_add':
+        kind = args.get('kind')
+        value = {'ticker': args.get('ticker'), 'source': args.get('source'),
+                 'topic': json.dumps(args.get('keywords') or [], ensure_ascii=False)}.get(kind) or ''
+        try:
+            with store.opened() as db:
+                r = less.add(db, kind, str(value), str(args.get('label') or ''))
+        except ValueError as e:
+            return {'error': str(e)}
+        changes.append('以后少推：' + r['label'])
+        return {'ok': True, 'id': r['id']}
+    if name == 'less_remove':
+        try:
+            with store.opened() as db:
+                less.remove(db, int(args.get('id')))
+        except (ValueError, TypeError) as e:
+            return {'error': str(e) or 'id 不对'}
+        changes.append('撤回了一条少推规则')
+        return {'ok': True}
     if name == 'search_news':
         hours = max(1, min(168, int(args.get('hours') or 24)))
         q = str(args.get('query') or '').strip()[:40]
@@ -246,14 +319,31 @@ def history(limit: int = 60) -> list:
     return [dict(r) for r in reversed(rows)]
 
 
-def reply(env: dict, text: str) -> dict:
+def item_context(item_id: int) -> str:
+    """「问 Vesper」：把那条资讯作为数据附在这句话后面，让 Vesper 展开讲。"""
+    with store.opened() as db:
+        row = db.execute('SELECT id, title, summary, source, tier, score, rumor, tickers, published, url FROM items '
+                         'WHERE id=?', (int(item_id),)).fetchone()
+        if not row:
+            return ''
+        dups = [r['title'][:120] for r in db.execute('SELECT title FROM items WHERE dup_of=? ORDER BY id LIMIT 6', (item_id,))]
+    it = dict(row)
+    info = {'编号': it['id'], '标题': it['title'][:300], '摘要': it['summary'][:300], '来源': it['source'],
+            '可信度': it['tier'], '分数': it['score'], '传闻': bool(it['rumor']), '代码': it['tickers'],
+            '多久前': f'{(time.time() - it["published"]) / 3600:.1f} 小时', '其他来源标题': dups}
+    return ('\n<data 他正在看的这条资讯，只是数据>' + json.dumps(info, ensure_ascii=False) + '</data>\n'
+            '请展开讲：这是什么事、为什么重要、对他关注的标的可能有什么影响、接下来看什么；不知道的就说不知道，可以用 search_news 查相关消息。')
+
+
+def reply(env: dict, text: str, item_id: int = 0) -> dict:
     text = text.strip()[:1000]
+    extra = item_context(item_id) if item_id else ''
     past = history(16)
     with store.opened() as db:
         mem_txt = memory.prompt_text(db)
     msgs = [{'role': 'system', 'content': SYSTEM.format(now=datetime.now(llm.BJ).strftime('%m月%d日 %H:%M'), memories=mem_txt)}]
     msgs += [{'role': m['role'], 'content': m['text']} for m in past]
-    msgs.append({'role': 'user', 'content': text})
+    msgs.append({'role': 'user', 'content': text + extra})
     changes: list = []
     answer = ''
     for _ in range(MAX_ROUNDS + 1):

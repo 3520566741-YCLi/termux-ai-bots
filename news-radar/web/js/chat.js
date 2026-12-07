@@ -319,7 +319,7 @@
   }
 
   // ---------- 发送 ----------
-  async function send(text) {
+  async function send(text, itemId) {
     text = String(text || '').trim();
     if (!text || sending) return;
     if (text.length > MAX_LEN) { R.toast('一次最多 ' + MAX_LEN + ' 字', 'err'); return; }
@@ -329,7 +329,7 @@
     sending = true; updateSend();
     renderLog(); requestAnimationFrame(() => toBottom(true));
     try {
-      const r = await R.api.chatSend(text);
+      const r = await R.api.chatSend(text, itemId);
       msg.status = null;
       const changes = Array.isArray(r && r.changes) ? r.changes.filter(Boolean).map(String) : [];
       messages.push({ role: 'assistant', text: String((r && r.reply) || '好了。'), ts: nowSec(), changes });
@@ -457,6 +457,18 @@
       } catch (e) { R.toast(e.message || '没清空，请再试一次', 'err'); }
     });
   }
+
+  // 「问 Vesper」：从快讯详情 / 今天页跳过来，带上那条资讯，让 Vesper 展开讲（一次 DeepSeek 调用，只在点了才花）
+  R.askVesper = function (item) {
+    if (!item || item.id == null) return;
+    if (sending) { R.toast('Vesper 还在回上一句，稍等一下'); R.go('chat'); return; }
+    R.go('chat');
+    const t = String(item.title || '').replace(/\s+/g, ' ').trim();
+    const go = () => send('展开讲讲这条：' + (t.length > 60 ? t.slice(0, 59) + '…' : t), item.id);
+    // 聊天记录还在加载：等加载完再发，免得刚发的这句被加载结果盖掉（最多等 6 秒）
+    let tries = 0;
+    (function wait() { if (loadState === 'loading' && tries++ < 30) setTimeout(wait, 200); else go(); })();
+  };
 
   // ---------- 页面 ----------
   R.pages = R.pages || {};

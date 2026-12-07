@@ -113,6 +113,33 @@
 | GET | `/api/digests` | `{"items": [{"id": 7, "title": "", "created": 0, "n_items": 86}]}`（最近 20 期） |
 | POST | `/api/digest/generate` | 立即出一期（30~90 秒），返回 Digest |
 
+### 今天（12-07，前端页签「今天」，内部页名仍是 digest，推送链接 `/#today`）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/today` | `{"moment": "quiet|calm|open", "quiet": ["22:30","07:00"], "calm": true, "slots": [{"slot": "07:30", "name": "三件事", "digest_id": 8}], "digest": Digest（今天最新一期，没有就最近一期）, "three": Digest 或 null（中午/晚上时附上早上那期）, "mac": [{"id", "kind": "agent_done|disk_low", "title", "body", "ts", "pushed"}]}` |
+| GET | `/audio/d<id>.m4a` | 日报口播音频（需登录，支持 Range，回 206；sw.js 不缓存）。Digest 多了 `"audio": "/audio/d7.m4a" 或 ""`、`"audio_by": "mac"`，`data` 多了 `"three": [{"id", "title", "text"}]`（早上那期正好 3 条） |
+
+设置多了：`calm`(bool，日报时刻之外只推 `calm_min` 分)、`calm_min`(3~5)、`quiet`(["HH:MM","HH:MM"] 或 [])、`quiet_major`(bool)、`digest_push`(bool)、`mac_push`(bool)。`pulse` 多了 `mac`、`less`，`digest` 变成 `"<最新id>.<有音频的期数>"`。
+
+### 这类以后少推（12-07）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/less/options` | `{"item_id": 123}` → `{"options": [{"kind": "ticker|topic|source|item", "value": "", "label": "", "hint": ""}], "score": 4, "protected": false}`（本机认类别，不调 DeepSeek） |
+| POST | `/api/less/add` | `{"kind", "value", "label", "item_id"}` → `{"rule": {"id", "kind", "label", "hits"}}`。命中的消息降一档、不推送、日报排后面；5 分永不降；最近 24 小时的同类也立刻降。`kind=item` 只把这一条从信息流藏起来 |
+| POST | `/api/less/remove` | `{"id"}` 撤回，被它降过分的恢复原分 |
+| POST | `/api/less/undo_item` | `{"item_id"}` 撤销「只是这一条」 |
+| GET | `/api/less` | `{"rules": [{"id", "kind", "label", "hits", "created", "last_hit"}]}` |
+
+Item 多了 `"less": 0`（>0 = 被哪条规则降过级，-1 = 只是这一条不感兴趣）。`POST /api/chat` 可以带 `"item_id"`：「问 Vesper」展开讲这条。
+
+### Mac（Deck）分工通道（memsync 配对过的设备令牌，`Authorization: Bearer`，不用 Cookie）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/mem/event` | `{"kind": "agent_done|disk_low", "key": "去重用", "title": "", "body": ""}` → `{"ok", "pushed"}`。同 key 冷却（Agent 10 分钟、磁盘 6 小时），每小时最多推 6 条，勿扰/静音时只记不推 |
+| GET | `/api/mem/saved?since=` | 手机收藏 `{"items": [...], "ids": [当前所有收藏 id]}`（Mac 用 ids 判断取消收藏） |
+| GET | `/api/mem/tasks` | `{"audio": [{"digest_id", "title", "script": [...]}]}` 最近 6 小时还没音频的日报 |
+| POST | `/api/mem/audio` | `{"digest_id", "data": "base64 m4a"}`（≤6MB，必须是 ftyp 容器） |
+
 ### 聊天（改关注、改设置、问消息）
 | 方法 | 路径 | 说明 |
 |---|---|---|

@@ -3,11 +3,11 @@
    - /api/*：永远走网络，不缓存（数据要新、且需要登录）
    - 网页推送：显示通知，点通知打开对应链接 */
 'use strict';
-const VERSION = 'radar-v8';
+const VERSION = 'radar-v9';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
   'css/base.css', 'css/feed.css', 'css/digest.css', 'css/vault.css', 'css/chat.css', 'css/settings.css', 'css/compose.css',
-  'js/ui.js', 'js/api.js', 'js/mock.js', 'js/compose.js', 'js/feed.js', 'js/digest.js', 'js/vault.js', 'js/chat.js', 'js/settings.js', 'js/app.js', 'js/live.js',
+  'js/ui.js', 'js/api.js', 'js/mock.js', 'js/compose.js', 'js/less.js', 'js/player.js', 'js/feed.js', 'js/digest.js', 'js/vault.js', 'js/chat.js', 'js/settings.js', 'js/app.js', 'js/live.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
@@ -29,6 +29,7 @@ self.addEventListener('fetch', e => {
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/login')) return;   // 数据和登录不缓存
   // 配图（需登录、没收藏的第二天就清掉）和演示图不进缓存，免得 Cache Storage 无限变大、留下已删除的图
   if (url.pathname.startsWith('/img/') || url.pathname.startsWith('/demo/')) return;
+  if (url.pathname.startsWith('/audio/')) return;   // 日报口播：要登录、要 Range 请求（锁屏播放），不进缓存
   e.respondWith(caches.open(VERSION).then(async cache => {
     const key = url.pathname === '/' ? 'index.html' : e.request;
     const hit = await cache.match(key, { ignoreSearch: true });

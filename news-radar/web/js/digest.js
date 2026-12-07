@@ -33,7 +33,7 @@
     return '每天 ' + slots.join('、') + ' 自动生成。';
   }
   function sameDigest(a, b) {
-    try { return JSON.stringify([a.title, a.created, a.n_items, a.notion_url, a.data]) === JSON.stringify([b.title, b.created, b.n_items, b.notion_url, b.data]); }
+    try { return JSON.stringify([a.title, a.created, a.n_items, a.notion_url, a.data, a.audio]) === JSON.stringify([b.title, b.created, b.n_items, b.notion_url, b.data, b.audio]); }
     catch (_) { return false; }
   }
   function nextSlot() {
@@ -45,96 +45,64 @@
     return slots.find(x => x.padStart(5, '0') > now) || slots[0];
   }
 
-  // ---------- 朗读 ----------
-  const tts = {
-    ok: typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined',
-    on: false, idx: -1, total: 0, token: 0, lines: [],
-  };
-  function pickVoice() {
-    try {
-      const vs = speechSynthesis.getVoices() || [];
-      return vs.find(v => /^zh[-_]CN/i.test(v.lang) && v.localService) || vs.find(v => /^zh[-_]CN/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null;
-    } catch (_) { return null; }
+  // ---------- 播放（全局播放器 R.player：有 Vesper 声音的音频就播音频，锁屏能听；没有就手机朗读） ----------
+  let actsInView = false, io = null;
+  function scriptOf(d) { return arr(d && d.data && d.data.script).map(str).map(x => x.trim()).filter(Boolean); }
+  function isThree(d) { return !!(d && /三件事/.test(str(d.title))); }
+  function playInfo(d) {
+    const lines = scriptOf(d);
+    const chars = lines.join('').length;
+    const est = Math.max(1, Math.round(chars / 4.2 / 60));   // 中文口播约每秒 4 字
+    return { lines, est, audio: str(d.audio) };
   }
-  if (tts.ok) { try { speechSynthesis.getVoices(); speechSynthesis.addEventListener && speechSynthesis.addEventListener('voiceschanged', () => {}); } catch (_) { /* ignore */ } }
-
-  // 必须在点击回调里同步调用（iOS 只认用户手势里的 speak）
-  function ttsStart(lines) {
-    if (!tts.ok || !lines.length) return;
-    try { speechSynthesis.cancel(); } catch (_) { /* ignore */ }
-    const token = ++tts.token;
-    const voice = pickVoice();
-    tts.on = true; tts.idx = 0; tts.total = lines.length; tts.lines = lines;
-    lines.forEach((line, i) => {
-      const u = new SpeechSynthesisUtterance(line);
-      u.lang = 'zh-CN'; u.rate = 1; u.pitch = 1;
-      if (voice) u.voice = voice;
-      u.onstart = () => { if (token === tts.token) { tts.idx = i; ttsRender(); } };
-      u.onend = () => { if (token === tts.token && i === lines.length - 1) ttsStop(true); };
-      u.onerror = e => {
-        if (token !== tts.token) return;
-        if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
-        ttsStop(true);
-        R.toast('朗读出错了，请再试一次', 'err');
-      };
-      speechSynthesis.speak(u);
-    });
-    try { speechSynthesis.resume(); } catch (_) { /* ignore */ }
-    ttsRender();
+  function playDigest(d) {
+    const p = playInfo(d);
+    if (!p.audio && !p.lines.length) { R.toast('这一期没有口播稿'); return; }
+    R.player.play({ id: 'digest-' + d.id, title: isThree(d) ? '今日三件事' : str(d.title).split(' ').pop() || '日报', src: p.audio, lines: p.lines });
   }
-  function ttsStop(silentCancel) {
-    if (!tts.on && !silentCancel) return;
-    tts.token++;
-    tts.on = false; tts.idx = -1;
-    try { speechSynthesis.cancel(); } catch (_) { /* ignore */ }
-    ttsRender();
+  function renderPlay(d) {
+    const p = playInfo(d);
+    if (!p.audio && (!p.lines.length || !R.player.ttsOk)) return null;
+    const ps = R.player.state;
+    const on = ps.on && ps.id === 'digest-' + d.id;
+    const playing = on && (ps.mode === 'tts' || !ps.paused);
+    const name = isThree(d) ? '听今日三件事' : '听' + (str(d.title).split(' ').pop() || '这一期');
+    let sub;
+    if (on && ps.mode === 'audio') sub = R.player.mmss(ps.cur) + ' / ' + (ps.dur ? R.player.mmss(ps.dur) : '约 ' + p.est + ' 分钟') + ' · 锁屏也能听';
+    else if (on) sub = `手机朗读 · 第 ${ps.idx + 1}/${ps.total} 句 · 锁屏会停`;
+    else if (p.audio) sub = '约 ' + p.est + ' 分钟 · Vesper 的声音 · 锁屏也能听';
+    else sub = '约 ' + p.est + ' 分钟 · 手机朗读，锁屏会停';
+    return el('div.td-play.card', { dataset: { on: on ? '1' : '' } },
+      el('button.td-pbtn.press', { type: 'button', 'aria-label': playing ? (ps.mode === 'tts' ? '停止朗读' : '暂停') : '播放', onclick: () => { R.haptic(); playDigest(d); } },
+        R.icon(playing ? (ps.mode === 'tts' ? 'close' : 'pause') : 'play')),
+      el('div.grow', el('div.td-pt', name), el('div.td-ps', sub)),
+      on && ps.mode === 'audio' ? el('button.icon-btn.press', { type: 'button', 'aria-label': '快进 15 秒', onclick: () => R.player.seek(15) }, R.icon('skip', 'sm')) : null,
+      el('span.td-prog', { 'aria-hidden': 'true', style: { transform: `scaleX(${on ? (ps.mode === 'audio' ? (ps.dur ? ps.cur / ps.dur : 0) : (ps.idx + 1) / Math.max(1, ps.total)) : 0})` } }));
   }
-  function ttsRender() {
-    if (!root) return;
-    const btn = R.$('.dg-act[data-act="read"]', root);
-    if (btn) {
-      btn.classList.toggle('is-on', tts.on);
-      R.clear(btn, R.icon(tts.on ? 'pause' : 'play'), el('span', tts.on ? '停止' : '朗读'));
-      btn.setAttribute('aria-label', tts.on ? '停止朗读' : '朗读这期日报');
-      btn.setAttribute('aria-pressed', tts.on ? 'true' : 'false');
-    }
-    const cap = R.$('.dg-caption', root);
-    if (cap) {
-      cap.hidden = !tts.on;
-      if (tts.on) {
-        R.$('.dg-cap-n', cap).textContent = `正在朗读 · 第 ${tts.idx + 1}/${tts.total} 句`;
-        R.$('.dg-cap-t', cap).textContent = tts.lines[tts.idx] || '';
-      }
-    }
-    const mini = R.$('.dg-mini', root);
-    if (mini) {
-      R.$('.dg-mini-n', mini).textContent = `朗读中 ${Math.max(1, tts.idx + 1)}/${tts.total}`;
-      updateMini();
-    }
+  function refreshPlay() {
+    if (!root || !cur) return;
+    const old = R.$('.td-play', root); if (!old) return;
+    const n = renderPlay(cur); if (n) old.replaceWith(n);
+    if (io && n) { io.disconnect(); io.observe(n); }
   }
-  // 操作区滚出屏幕时，在 Tab 栏上方显示一颗“朗读中 · 停止”的小胶囊
-  let actsInView = true, io = null;
-  function updateMini() {
-    const mini = R.$('.dg-mini', root); if (!mini) return;
-    const show = tts.on && !actsInView && visible;
-    mini.classList.toggle('show', show);
-    mini.setAttribute('aria-hidden', show ? 'false' : 'true');
-    mini.tabIndex = show ? 0 : -1;
-    root.classList.toggle('dg-mini-on', show);
-  }
-  window.addEventListener('pagehide', () => ttsStop());
+  R.on('player', refreshPlay);
 
   // ---------- 渲染 ----------
   function renderHead() {
     histBtn = el('button.icon-btn.glass.press', { 'aria-label': '历史日报', onclick: openHistory }, R.icon('clock'));
     titleSub = el('p.subline.dg-sub');
-    return [el('div.large-title', el('h1', '日报'), histBtn), titleSub];
+    return [el('div.large-title', el('h1', '今天'), histBtn), titleSub];
   }
   function setSub(d) {
     if (!titleSub) return;
     if (!d) { R.clear(titleSub); return; }
-    const parts = [str(d.title) || '日报'];
-    if (d.created) parts.push(R.hm(d.created));
+    const parts = [];
+    if (d.created) {
+      const bj = new Date((d.created + 8 * 3600) * 1000);   // 北京时间
+      parts.push(`${bj.getUTCMonth() + 1}月${bj.getUTCDate()}日 周${WEEK[bj.getUTCDay()]}`);
+    }
+    parts.push(str(d.title).split(' ').pop() || '日报');
+    if (d.created) parts.push(R.hm(d.created) + ' 更新');
     if (d.n_items != null) parts.push('汇总 ' + d.n_items + ' 条');
     R.clear(titleSub, el('span.dg-sub-t', parts.join(' · ')),
       !viewingLatest ? el('button.chip.tint.press.dg-back', { onclick: () => load({ latest: true }) }, '回到最新') : null);
@@ -173,31 +141,62 @@
       '相关 ' + ids.length + ' 条', R.icon('chev', 'xs'));
   }
 
+  const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+  function threeCards(list, refs) {
+    return el('ol.td-three', list.map((t, i) => {
+      const ref = t.id != null && refs && refs[t.id];
+      const tick = ref && ref.tickers;
+      return el('li', el('button.td-thing.press-row', {
+        type: 'button', 'aria-label': `第 ${i + 1} 件：${str(t.title)}，查看详情`,
+        onclick: () => (t.id != null && R.openItem ? R.openItem(t.id) : null),
+      },
+      el('span.td-num', String(i + 1)),
+      el('div.grow',
+        el('div.td-tt.break', str(t.title)),
+        t.text ? el('p.td-tx.break', str(t.text)) : null,
+        ref ? el('div.td-meta', el('span', str(ref.source_label || '')), ref.rumor ? el('span.chip.rumor', '传闻') : null) : null),
+      R.icon('chev', 'sm dg-chev')));
+    }));
+  }
+
   function renderDigest(d) {
     const data = d.data || {};
     const out = [];
+    const three = arr(data.three).filter(t => t && t.title);
 
-    // 头条
-    out.push(el('article.dg-hero', { 'aria-label': '今日主线' },
-      el('div.dg-hero-k', R.icon('digest', 'xs'), '今日主线'),
-      el('h2.dg-hero-h.break', str(data.headline) || '这一期没有写主线。'),
-      d.created ? el('div.dg-hero-m', R.ago(d.created) === '刚刚' ? '刚刚生成' : R.ago(d.created) + ' 生成') : null));
+    // 播放卡（通勤听）
+    const play = renderPlay(d);
+    if (play) out.push(play);
+
+    if (three.length) {
+      out.push(el('h3.section-h', '今日三件事'));
+      out.push(threeCards(three, cur.refs));
+    } else {
+      out.push(el('article.dg-hero', { 'aria-label': '这一期主线' },
+        el('div.dg-hero-k', R.icon('digest', 'xs'), (str(d.title).split(' ').pop() || '日报') + '主线'),
+        el('h2.dg-hero-h.break', str(data.headline) || '这一期没有写主线。'),
+        d.created ? el('div.dg-hero-m', R.ago(d.created) === '刚刚' ? '刚刚生成' : R.ago(d.created) + ' 生成') : null));
+    }
+    // 中午、晚上：早上的三件事收成一行，点开再看
+    if (!three.length && viewingLatest && extra.three && arr(extra.three.data && extra.three.data.three).length) {
+      const t3 = arr(extra.three.data.three);
+      const list = threeCards(t3, extra.three.refs);
+      list.hidden = true;
+      const btn = el('button.td-fold.card.press', { type: 'button', 'aria-expanded': 'false' },
+        el('span.td-fold-i', R.icon('sun', 'sm')),
+        el('span.grow.td-fold-t', t3.map(x => str(x.title)).join(' · ')), R.icon('chev', 'sm td-fold-c'));
+      btn.addEventListener('click', () => { const o = list.hidden; list.hidden = !o; btn.setAttribute('aria-expanded', o ? 'true' : 'false'); btn.classList.toggle('open', o); });
+      out.push(el('h3.section-h', '早上三件事'), btn, list);
+    }
 
     // 操作
-    const script = arr(data.script).map(str).map(s => s.trim()).filter(Boolean);
     const acts = el('div.dg-acts', { role: 'group', 'aria-label': '操作' });
-    if (tts.ok && script.length) {
-      acts.append(el('button.dg-act.press', { dataset: { act: 'read' }, onclick: () => (tts.on ? ttsStop() : ttsStart(script)) }));
-    }
     acts.append(el('button.dg-act.press', { dataset: { act: 'compose' }, 'aria-label': '讨论文案', onclick: openCompose }, R.icon('pen'), el('span', '讨论文案')));
     const nurl = safe(d.notion_url);
     acts.append(nurl
       ? el('button.dg-act.press', { dataset: { act: 'notion' }, 'aria-label': '在 Notion 打开', onclick: () => R.openUrl(nurl) }, R.icon('notion'), el('span', '在 Notion 打开'))
       : el('button.dg-act.press', { dataset: { act: 'notion' }, 'aria-label': '存到 Notion', onclick: e => saveNotion(e.currentTarget) }, R.icon('notion'), el('span', '存到 Notion')));
     acts.style.setProperty('--n', acts.children.length);
-    out.push(acts);
-    out.push(el('div.dg-caption.card', { hidden: true, 'aria-live': 'polite' },
-      el('div.dg-cap-n'), el('div.dg-cap-t.break')));
 
     // 关注的标的
     const watch = arr(data.watch).filter(w => w && (w.name || w.text));
@@ -245,16 +244,43 @@
       out.push(el('p.section-f', '这一期只有主线，没有更多内容。'));
     }
 
+    out.push(acts);
+    // 今天的节奏 + 来自 Mac
+    if (viewingLatest) { const r = renderRhythm(); if (r) out.push(r); const m = renderMac(); if (m) out.push(m); }
+
     // 页尾：现在出一期
     const ns = nextSlot();
     out.push(el('div.dg-foot',
       el('p', ns ? `下一期 ${ns} 自动生成` : '想看最新情况？'),
       el('button.btn.sm.press', { dataset: { act: 'gen' }, onclick: () => startGenerate() }, R.icon('spark', 'sm'), '现在出一期')));
 
-    // 朗读中的迷你胶囊
-    out.push(el('button.dg-mini.glass.strong.press', { 'aria-hidden': 'true', tabindex: '-1', 'aria-label': '停止朗读', onclick: () => ttsStop() },
-      el('span.dg-eq', { 'aria-hidden': 'true' }, el('i'), el('i'), el('i')), el('span.dg-mini-n'), el('span.dg-mini-stop', '停止')));
     return out;
+  }
+
+  function renderRhythm() {
+    const slots = arr(extra.slots);
+    if (!slots.length) return null;
+    const quiet = arr(extra.quiet);
+    const ns = nextSlot();
+    const cells = slots.map(x => {
+      const done = x.digest_id != null;
+      return el('div.td-slot' + (done ? '.done' : (x.slot === ns ? '.next' : '')),
+        el('b', x.slot), el('span', (x.name || '') + (done ? ' ✓' : '')));
+    });
+    if (quiet.length === 2) cells.push(el('div.td-slot.quiet', el('b', quiet[0]), el('span', '开始勿扰')));
+    return el('section', { 'aria-label': '今天的节奏' },
+      el('h3.section-h', extra.calm ? '今天的节奏 · 其余时间只推大事' : '今天的节奏'),
+      el('div.td-rhythm.card', cells));
+  }
+  function renderMac() {
+    const mac = arr(extra.mac);
+    if (!mac.length) return null;
+    return el('section', { 'aria-label': '来自 Mac' },
+      el('h3.section-h', '来自 Mac'),
+      el('div.list', mac.slice(0, 4).map(m => el('div.row.has-icon',
+        el('span.row-icon', { style: { background: m.kind === 'disk_low' ? 'var(--orange)' : 'var(--green)' } }, R.icon(m.kind === 'disk_low' ? 'warn' : 'check')),
+        el('div.grow', el('div.label.break', str(m.title)),
+          el('div.sub', [R.ago(m.ts), m.body ? str(m.body) : '详情在 Deck 上看'].join(' · ')))))));
   }
 
   function skeleton() {
@@ -282,37 +308,45 @@
   function show_(content) {
     R.clear(body, content);
     if (io) { io.disconnect(); io = null; }
-    actsInView = true;
-    const acts = R.$('.dg-acts', body);
-    if (acts && 'IntersectionObserver' in window && cur) {
-      io = new IntersectionObserver(es => { es.forEach(e => { actsInView = e.isIntersecting; }); updateMini(); },
+    actsInView = false;
+    const card = R.$('.td-play', body);
+    if (card && 'IntersectionObserver' in window) {
+      io = new IntersectionObserver(es => { es.forEach(e => { actsInView = e.isIntersecting; }); syncCard(); },
         { rootMargin: '-60px 0px -120px 0px' });
-      io.observe(acts);
+      io.observe(card);
     }
-    ttsRender(); refreshBanner(); updateMini();
+    syncCard(); refreshBanner();
   }
 
+  // 今天页的播放卡在屏幕里时，Tab 栏上方的迷你播放条就不重复显示
+  function syncCard() { R.player.setCardInView(!!(visible && actsInView && R.$('.td-play', body || document))); }
+
   // ---------- 数据 ----------
+  let extra = {};   // /api/today 的其余部分：slots / quiet / calm / three / mac
   async function load(opt) {
     opt = opt || {};
     const seq = ++loadSeq;
     const silent = opt.silent && cur;
     if (!silent) { show_(skeleton()); setSub(null); R.clear(titleSub, el('span.sk', { style: { width: '62%', height: '12px', display: 'inline-block' } })); }
     try {
-      const d = opt.id != null ? await R.api.digest(opt.id) : await R.api.digestLatest();
+      let d;
+      if (opt.id != null) d = await R.api.digest(opt.id);
+      else {
+        const t = await R.api.today();
+        d = (t && t.digest) || {};
+        extra = { slots: t && t.slots, quiet: t && t.quiet, calm: t && t.calm, three: t && t.three, mac: t && t.mac };
+      }
       if (seq !== loadSeq) return;
       loadedAt = Date.now();
       if (!d || d.id == null) {
-        cur = null; viewingLatest = true; ttsStop();
+        cur = null; viewingLatest = true;
         setSub(null);
         show_(renderEmpty());
         return;
       }
       const changed = !cur || cur.id !== d.id;
-      if (changed) ttsStop();
-      else if (tts.on) { cur = d; setSub(d); return; } // 正在朗读同一期：不重绘，免得打断
       // 静默刷新拿回来的还是同一期、内容没变：不重绘，保留滚动位置和按钮状态
-      if (silent && !changed && sameDigest(cur, d)) { d.refs = d.refs || {}; cur = d; viewingLatest = opt.id == null; setSub(d); return; }
+      if (silent && !changed && sameDigest(cur, d) && !opt.force) { d.refs = d.refs || {}; cur = d; viewingLatest = opt.id == null; setSub(d); return; }
       cur = d; viewingLatest = opt.id == null;
       d.refs = d.refs || {};
       setSub(d);
@@ -414,7 +448,6 @@
       gen.running = false;
       R.toast('新一期日报好了', 'ok');
       if (d && d.id != null) {
-        ttsStop();
         loadSeq++;
         cur = d; d.refs = d.refs || {}; viewingLatest = true; loadedAt = Date.now();
         setSub(d);
@@ -431,7 +464,7 @@
   // ---------- 页面 ----------
   R.pages = R.pages || {};
   R.pages.digest = {
-    title: '日报',
+    title: '今天',
     mount(r) {
       root = r;
       body = el('div.dg-main');
@@ -445,21 +478,25 @@
       R.on('visible', () => { if (visible && viewingLatest && Date.now() - loadedAt > 60000) load({ latest: true, silent: true }); });
       // 实时刷新：出了新一期。在顶部就直接换上；正在往下读就只提示，不打断
       R.on('pulse', d => {
+        if (d.changed.mac && !d.changed.digest) {   // Mac 来了新消息：在顶部就刷新，不然等回到本页
+          if (visible && viewingLatest && window.scrollY < 120) load({ latest: true, silent: true, force: true });
+          else loadedAt = 0;
+          return;
+        }
         if (!d.changed.digest) return;
         if (visible && viewingLatest && window.scrollY < 120 && !(R.isTyping && R.isTyping())) load({ latest: true, silent: true });
-        else { loadedAt = 0; if (visible) R.toast('新一期日报好了，点「日报」回到顶部查看'); }
+        else { loadedAt = 0; if (visible) R.toast('新一期日报好了，点「今天」回到顶部查看'); }
       });
       load({ latest: true });
     },
     show() {
       visible = true;
       if (loadedAt && viewingLatest && Date.now() - loadedAt > 60000) load({ latest: true, silent: true });
-      updateMini();
+      syncCard();
     },
     hide() {
       visible = false;
-      ttsStop();
-      updateMini();
+      syncCard();
     },
     onTabReselect() {
       window.scrollTo({ top: 0, behavior: 'smooth' });

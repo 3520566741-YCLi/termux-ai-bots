@@ -155,6 +155,8 @@
     const url = safe(it.url || '');
     const list = R.el('div.list.vt-menu',
       row('pen', it.note ? '编辑备注' : '添加备注', () => (ctx && ctx.focusNote ? ctx.focusNote() : editNote(it))),
+      R.askVesper ? row('spark', '问 Vesper：展开讲讲', () => { ctx && ctx.close && ctx.close(); R.askVesper(it); }) : null,
+      !it.slim && R.less ? row('less', '这类以后少推', () => R.less.open(it)) : null,
       url ? row('link', '打开原文', () => R.openUrl(url)) : null,
       row('bookmark', '取消收藏', () => { ctx && ctx.close && ctx.close(); unsave(it); }, true));
     sh = R.sheet({ title: '', body: R.el('div.vt-menu-wrap', R.el('p.vt-menu-t.break.clamp2', it.title || ''), list) });

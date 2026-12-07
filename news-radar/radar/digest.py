@@ -10,7 +10,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 
-from . import llm, store
+from . import less, llm, store
 
 log = logging.getLogger('radar')
 MAX_PER_DAY = 8          # 自动 + 手动，每天最多几期
@@ -24,6 +24,7 @@ SYSTEM = '''你是“Tidings 日报”的编辑，给一位个人投资者（Mit
 只输出一个 JSON 对象：
 {
  "headline": "这一期的主线，一句话，不超过 30 字",
+ "three": [{"id": 编号, "title": "不超过 22 字的中文标题", "text": "一两句，不超过 60 字，说清为什么今天要知道"}],
  "watch": [{"name": "关注标的名（必须是用户关注列表里的）", "trend": "up|down|mixed|quiet", "text": "两三句，发生了什么、可能影响", "ids": [编号]}],
  "top": [{"id": 编号, "title": "不超过 28 字的中文标题", "text": "两三句，60~110 字，说清谁、做了什么、数字、为什么重要"}],
  "rumors": [{"id": 编号, "text": "传闻内容，一句话", "check": "怎么判断真假或等什么确认，一句话"}],
@@ -31,6 +32,7 @@ SYSTEM = '''你是“Tidings 日报”的编辑，给一位个人投资者（Mit
  "script": ["口播稿，每个元素一句话"]
 }
 要求：
+- three：今天最值得知道的 3 件事（必须正好 3 条，可以和 watch/top 重复），按重要程度排；优先他关注的标的和今天会发生的事。
 - watch：用户关注列表里每个标的一项；这段时间没有相关消息的写 trend=quiet、text 写“这段时间没有重要消息”、ids 为空。
 - top：关注列表以外最重要的 3~6 件事，按重要程度排，不和 watch 重复。
 - rumors：最多 3 条，只放 C 级来源或标了传闻、还没被 A/B 来源确认的。
@@ -46,10 +48,11 @@ def slot_name(slot: str) -> str:
 
 def candidates(db, since: float, now: float, watch_names: list, limit: int = 120) -> list:
     rows = [dict(r) for r in db.execute(
-        'SELECT id, source, tier, title, summary, score, rumor, tickers, matched, published, confirms FROM items '
+        'SELECT id, source, tier, title, summary, score, rumor, tickers, matched, published, confirms, less FROM items '
         'WHERE dup_of IS NULL AND fetched > ? AND (score >= 3 OR (score >= 2 AND matched != "")) '
         'ORDER BY score DESC, id DESC LIMIT ?', (since, limit * 2))]
-    rows.sort(key=lambda r: (-(r['score'] or 0), -(1 if r['matched'] else 0), -r['published']))
+    rows = [r for r in rows if r['less'] != -1]   # 「只是这一条不感兴趣」的不进日报
+    rows.sort(key=lambda r: (1 if r['less'] else 0, -(r['score'] or 0), -(1 if r['matched'] else 0), -r['published']))
     return rows[:limit]
 
 
@@ -59,7 +62,7 @@ def pack(rows: list, now: float) -> str:
         text = r['summary'] or r['title']
         age = max(0.0, (now - r['published']) / 3600)
         extra = f'（另有 {r["confirms"]} 个来源）' if r['confirms'] else ''
-        lines.append(f'#{r["id"]}｜{r["score"]}｜{r["tier"]}｜{"传闻" if r["rumor"] else "-"}｜'
+        lines.append(f'#{r["id"]}｜{r["score"]}{"（少推）" if r.get("less") else ""}｜{r["tier"]}｜{"传闻" if r["rumor"] else "-"}｜'
                      f'{r["tickers"] or r["matched"] or "-"}｜{age:.1f}h｜{text[:220]}{extra}'.replace('\n', ' '))
     return '\n'.join(lines)
 
@@ -77,7 +80,11 @@ def clean(raw: dict, ids: set, watch_names: list) -> dict:
             return None
         return v if v in ids else None
 
-    out = {'headline': _s(raw.get('headline'), 60), 'watch': [], 'top': [], 'rumors': [], 'next': [], 'script': []}
+    out = {'headline': _s(raw.get('headline'), 60), 'three': [], 'watch': [], 'top': [], 'rumors': [], 'next': [],
+           'script': []}
+    for t in (raw.get('three') or [])[:3]:
+        if isinstance(t, dict) and ok_id(t.get('id')) and _s(t.get('title'), 30):
+            out['three'].append({'id': ok_id(t['id']), 'title': _s(t.get('title'), 30), 'text': _s(t.get('text'), 120)})
     seen = set()
     for w in raw.get('watch') or []:
         if not isinstance(w, dict) or w.get('name') not in watch_names or w['name'] in seen:
@@ -115,15 +122,22 @@ def generate(env: dict, slot: str = '', manual: bool = False) -> dict:
             since = now - 3 * 3600
         watch_names = [w['name'] for w in store.watchlist(db)]
         rows = candidates(db, since, now, watch_names)
+        hint = less.digest_hint(db)
     if not rows:
         raise llm.LLMError('这段时间还没有够分量的消息')
-    user = (f'现在是北京时间 {bj:%m月%d日 %H:%M}。用户关注列表：{"、".join(watch_names) or "无"}。\n'
+    morning = is_morning(slot) if slot else bj.hour < 11
+    mode = ('这是早上第一期「今日三件事」：three 要特别用心；script 只讲 three 这三件事，6~8 句，开头说“早上好，这是今日三件事”，'
+            '最后一句提醒今天要盯的一件事。\n' if morning else '')
+    user = (f'现在是北京时间 {bj:%m月%d日 %H:%M}。用户关注列表：{"、".join(watch_names) or "无"}。\n{mode}'
+            + (hint + '\n' if hint else '') +
             f'候选快讯（{len(rows)} 条，按分数排）：\n{pack(rows, now)}')
     raw = llm.chat_json(env, SYSTEM, user, 'digest', max_tokens=3000, temperature=0.3, timeout=150)
     data = clean(raw, {r['id'] for r in rows}, watch_names)
     if not (data['top'] or data['watch']):
         raise llm.LLMError('DeepSeek 没写出内容')
     name = slot_name(slot) if slot else ('手动' if manual else slot_name(bj.strftime('%H:%M')))
+    if morning and name == '早报':
+        name = '今日三件事'
     title = f'{bj:%m月%d日} {name}'
     with store.opened() as db:
         cur = db.execute('INSERT INTO digests(day, slot, created, title, data, since, n_items) VALUES(?,?,?,?,?,?,?)',
@@ -143,7 +157,8 @@ def get(digest_id: int = 0) -> dict:
             return {}
         d = dict(row)
         d['data'] = json.loads(d['data'])
-        ids = {t['id'] for t in d['data']['top'] + d['data']['rumors']}
+        d['data'].setdefault('three', [])   # 12-07 之前的旧日报没有三件事
+        ids = {t['id'] for t in d['data']['top'] + d['data']['rumors'] + d['data']['three']}
         ids |= {i for w in d['data']['watch'] for i in w['ids']}
         refs = {}
         if ids:
@@ -174,6 +189,37 @@ def due_slot(settings: dict, now_bj: datetime, done_slots: set) -> str:
         if at <= now_bj < at + timedelta(seconds=LATE_LIMIT) and slot not in done_slots:
             return slot
     return ''
+
+
+def _hm(v: str) -> int:
+    h, m = (int(x) for x in str(v).split(':'))
+    return h * 60 + m
+
+
+def in_quiet(settings: dict, now_bj: datetime) -> bool:
+    q = settings.get('quiet') or []
+    if len(q) != 2:
+        return False
+    try:
+        a, b = _hm(q[0]), _hm(q[1])
+    except ValueError:
+        return False
+    t = now_bj.hour * 60 + now_bj.minute
+    return (a <= t < b) if a < b else (t >= a or t < b)   # 跨午夜，如 22:30–07:00
+
+
+def push_moment(settings: dict, now_bj: datetime) -> str:
+    """现在推送处在什么时段：quiet 勿扰 / calm 日报时刻之外（只推大事）/ open 正常。"""
+    if in_quiet(settings, now_bj):
+        return 'quiet'
+    return 'calm' if settings.get('calm') else 'open'
+
+
+def is_morning(slot: str) -> bool:
+    try:
+        return _hm(slot) < 11 * 60
+    except ValueError:
+        return False
 
 
 def done_slots_today(db) -> set:
