@@ -23,6 +23,8 @@ OLD_FOR_LLM = 3 * 3600
 FRESH_FOR_PUSH = 45 * 60
 DUP_WINDOW = 6 * 3600
 BATCH_WAIT = 45   # 普通消息最多攒 45 秒凑一批
+SLEEP_GAP = 5 * 60      # 墙上时间比单调时间多走这么多 = 机器刚睡醒（Mac 合盖、主机休眠）
+CATCHUP_WINDOW = 8 * 60  # 睡醒后这段时间里要推的消息先攒着，合成一条推（不轰炸）
 
 
 class Engine:
@@ -35,6 +37,8 @@ class Engine:
         self.running: dict = {}        # 正在抓的源 → task（每个源各抓各的，一个慢源不拖住别的）
         self.last_fetch = time.time()  # 最近一次有源抓成功，心跳看它
         self.llm_pause_until = 0.0     # DeepSeek 欠费/限流时暂停调用一阵，先用规则打分
+        self.catchup_until = 0.0       # 睡醒补推窗口截止时间（见 sleep_watch）
+        self.catchup: list = []        # 窗口里攒下的要推消息
 
     # ---------- 入库 ----------
     def ingest(self, items: list, baseline: bool = False) -> int:
@@ -224,7 +228,8 @@ class Engine:
             recent = [r['title'] for r in pushed] + [r['summary'] for r in pushed if r['summary']]
             last_hour = sum(1 for r in pushed if r['pushed'] > now - 3600)
             symbols = {sym: w['name'] for w in store.watchlist(db) for sym in w['symbols']}
-        for it in sorted(items, key=lambda x: -results[x['id']]['score']):
+        # recover_unpushed 传的 results 是空字典（分数已在 it 里），以前这里会 KeyError，补推从没成功过
+        for it in sorted(items, key=lambda x: -(results[x['id']].get('score', x.get('score')) or 0)):
             it = dict(it, **results[it['id']])
             # DeepSeek 认出的代码命中关注列表（标题里没写公司名时也算关注）
             extra = [symbols[t] for t in (it.get('tickers') or '').split(',') if t in symbols]
@@ -245,6 +250,14 @@ class Engine:
             if not await self.passes_check(it, now):
                 continue
             it['source_label'] = self.labels.get(it['source'], it['source'])
+            if time.time() < self.catchup_until:
+                # 刚睡醒：先攒着，窗口结束合成一条推（flush_catchup 负责标记 pushed）
+                self.catchup.append(it)
+                last_hour += 1
+                recent.append(it['title'])
+                if it.get('event'):
+                    events[it['event']] = max(events.get(it['event'], 0), it['score'])
+                continue
             ok = False
             for attempt in range(3):   # 推送失败（网络抖动、ntfy 临时出错）重试，都失败才算没推
                 res = await notify.push(self.client, self.env, it, list(settings['channels']))
@@ -415,6 +428,46 @@ class Engine:
             except Exception:
                 log.exception('digest_loop_error')
 
+    async def sleep_watch(self) -> None:
+        """发现机器睡过一觉（Mac 合盖等）就打开补推窗口：醒来后抓到的大事合成一条推，窗口结束发出。"""
+        wall, mono = time.time(), time.monotonic()
+        while True:
+            await asyncio.sleep(20)
+            try:
+                w, m = time.time(), time.monotonic()
+                slept = (w - wall) - (m - mono)
+                wall, mono = w, m
+                if slept > SLEEP_GAP and w >= self.catchup_until:
+                    log.info('woke_from_sleep minutes=%d', slept // 60)
+                    self.catchup_until = w + CATCHUP_WINDOW
+                    self.wake.set()
+                if self.catchup_until and w >= self.catchup_until:
+                    self.catchup_until = 0.0
+                    await self.flush_catchup()
+            except Exception:
+                log.exception('sleep_watch_error')
+
+    async def flush_catchup(self) -> None:
+        items, self.catchup = self.catchup, []
+        if not items:
+            return
+        with store.opened() as db:
+            channels = list(store.get_settings(db)['channels'])
+        items.sort(key=lambda x: (-x['score'], -x['published']))
+        if len(items) == 1:
+            res = await notify.push(self.client, self.env, items[0], channels)
+        else:
+            lines = [f'· {notify.headline(it)[:40]}' for it in items[:3]]
+            more = f'\n还有 {len(items) - 3} 条，点开看' if len(items) > 3 else ''
+            res = await notify.push_text(self.client, self.env, f'刚才错过了 {len(items)} 条重要消息',
+                                         '\n'.join(lines) + more, '/', channels, priority=4, tag='catchup')
+        if not res or any(res.values()):
+            now = time.time()
+            with store.opened() as db:
+                db.executemany('UPDATE items SET pushed=? WHERE id=?', [(now, it['id']) for it in items])
+        else:
+            log.warning('catchup_push_failed n=%d', len(items))
+
     async def recover_unpushed(self) -> None:
         """上次打完分还没来得及推就重启/崩溃的消息，启动时补推（还要满足新鲜度、去重、静音等全部条件）。"""
         try:
@@ -434,4 +487,4 @@ class Engine:
     async def run(self) -> None:
         await self.recover_unpushed()
         await asyncio.gather(self.fetch_loop(), self.score_loop(), self.housekeeping(), self.digest_loop(),
-                             self.image_loop())
+                             self.image_loop(), self.sleep_watch())

@@ -127,6 +127,47 @@ def use_code(given: str) -> bool:
         return True
 
 
+# ---------- 扫码登录票（12-07）：二维码里放一张 10 分钟有效、只能用一次的长随机票，扫完就登录 ----------
+TICKET_TTL = 600
+
+
+def ticket_path() -> Path:
+    return token_path().with_name('login_ticket')
+
+
+def new_ticket() -> str:
+    """生成一张新的扫码登录票（旧票作废）。票有 256 位随机，猜不中，所以不计入登录码的失败次数。"""
+    tk = secrets.token_urlsafe(32)
+    path = ticket_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = os.umask(0o077)
+    try:
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'h': hashlib.sha256(tk.encode()).hexdigest(), 'exp': time.time() + TICKET_TTL}))
+        os.replace(tmp, path)
+    finally:
+        os.umask(old)
+    return tk
+
+
+def use_ticket(given: str) -> bool:
+    if not re.fullmatch(r'[A-Za-z0-9_-]{40,60}', given or ''):
+        return False
+    with _code_lock:
+        path = ticket_path()
+        try:
+            rec = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False
+        if time.time() > float(rec.get('exp', 0)):
+            path.unlink(missing_ok=True)
+            return False
+        if not hmac.compare_digest(hashlib.sha256(given.encode()).hexdigest(), str(rec.get('h', ''))):
+            return False
+        path.unlink(missing_ok=True)   # 用一次就失效（截图被别人看到也只能晚一步）
+        return True
+
+
 def check_login(given: str) -> str:
     """'ok' / 'bad' / 'locked'。长口令（144 位随机）猜不中，不受锁定影响，这样别人乱试也锁不住主人；
     6 位登录码才计次数：10 分钟最多 10 次，一个码错 5 次作废。"""
@@ -134,6 +175,8 @@ def check_login(given: str) -> str:
     if not given:
         return 'bad'
     if hmac.compare_digest(given.encode(), token().encode()):
+        return 'ok'
+    if use_ticket(given):
         return 'ok'
     if not re.fullmatch(r'\d{6}', given):
         return 'bad'

@@ -72,14 +72,20 @@ bash ~/news-radar-app/news-radar/deploy/install.sh               # 备份 → �
 ```bash
 sudo tailscale set --operator=$USER            # 只要一次（用户本人运行）
 tailscale serve --bg --https=8443 http://127.0.0.1:8790
-cd ~/news-radar-app/news-radar && ~/.local/share/news-radar/venv/bin/python -m radar login-code   # 6 位一次性登录码（10 分钟有效）
+cd ~/news-radar-app/news-radar && ~/.local/share/news-radar/venv/bin/python -m radar login-qr   # 终端里出二维码（10 分钟有效、只能用一次）
 ```
-手机打开 https://<机器名>:8443/ 输入登录码即可；也可以用 `web-url` 拿带口令的长链接。
+iPhone 相机扫码，Safari 打开就已登录。扫不了就用 `login-code`（6 位一次性登录码，手打）或 `web-url`（带口令的长链接）。
 iPhone Safari 打开链接 → 分享 → 添加到主屏幕。网页推送要从主屏幕图标打开后再开。
 
 ### ntfy
 
-`python -m radar ntfy-topic` 显示订阅地址，iPhone 装 ntfy App 订阅。主题名相当于密码。
+新装默认只开网页推送（iPhone 不用另装 App，内容端到端加密）；装不上 pywebpush 的机器自动退回 ntfy。以前用过 ntfy 的保持不变。
+想用 ntfy（安卓推荐）：`python -m radar ntfy-topic` 显示订阅地址，手机装 ntfy App 订阅，再在网页设置里打开 ntfy。主题名相当于密码。
+
+### 睡眠和搬家
+
+- 机器睡过一觉（Mac 合盖、主机休眠）醒来时，8 分钟内要推的大事合成一条「刚才错过了 N 条重要消息」，不会一条条轰炸；日报晚到 2 小时内照出。
+- 搬到另一台机器：旧机器 `python -m radar export tidings.tar.gz`，新机器先停服务再 `python -m radar import tidings.tar.gz`。带走收藏、关注、少推规则、设置、记忆和 ntfy 主题；不带登录口令和网页推送订阅，手机重新扫码、重新开一次通知。新机器原有数据先挪进 backups/，不删除。
 
 ### Notion
 
@@ -94,7 +100,7 @@ BotFather 新建专用机器人 → 拉进讨论群 → 在群里发一句话 �
 ## 命令
 
 ```
-python -m radar run | probe | test-push | ntfy-topic | web | web-url | demo
+python -m radar run | probe | test-push | ntfy-topic | web | web-url | login-code | login-qr [--json] | export 文件 | import 文件 | demo
 ```
 `demo` 用假数据起本地网页（口令 `demo`，DeepSeek/Notion/Telegram 都是假的），给前端调试用：
 `RADAR_DATA=/tmp/rd AI_COUNCIL_HOME=/tmp/rd python -m radar demo`
