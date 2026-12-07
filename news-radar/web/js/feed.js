@@ -602,14 +602,28 @@
     const content = R.el('div.fd');
     const dupBox = R.el('div.fd-dups', R.el('div.fd-loading', iosSpinner('spinning'), R.el('span', '正在查看其他来源…')));
 
-    const composeBtn = R.el('button.btn.primary.block.press', { type: 'button' }, R.icon('pen', 'sm'), '讨论文案');
-    const notionBtn = R.el('button.btn.press', { type: 'button' });
+    // 看完之后（12-07）：收藏 / 问 Vesper / 存 Notion / 这类少推，下面一行是讨论文案和打开原文
+    const composeBtn = R.el('button.btn.press', { type: 'button' }, R.icon('pen', 'sm'), '讨论文案');
+    const notionBtn = R.el('button.fd-act.press', { type: 'button' });
     const openBtn = R.el('button.btn.press', { type: 'button' }, R.icon('link', 'sm'), '打开原文');
-    const saveBtn = R.el('button.btn.press.fd-save', { type: 'button' });
-    const foot = R.el('div.fd-foot', R.el('div.btn-row.fd-row1', composeBtn, saveBtn), R.el('div.btn-row', notionBtn, openBtn));
+    const saveBtn = R.el('button.fd-act.press.fd-save', { type: 'button' });
+    const askBtn = R.el('button.fd-act.press.fd-ask', { type: 'button', 'aria-label': '问 Vesper：展开讲讲这条' }, R.icon('spark'), R.el('span', '问 Vesper'));
+    const lessBtn = R.el('button.fd-act.press.fd-less', { type: 'button', 'aria-label': '这类消息以后少推' }, R.icon('less'), R.el('span', '这类少推'));
+    const foot = R.el('div.fd-foot',
+      R.el('div.fd-acts', { role: 'group', 'aria-label': '看完之后' }, saveBtn, askBtn, notionBtn, lessBtn),
+      R.el('div.btn-row', composeBtn, openBtn));
+    let sheetApi = null;
+    askBtn.addEventListener('click', () => {
+      R.haptic();
+      if (sheetApi) sheetApi.close();
+      if (R.askVesper) R.askVesper(item);
+    });
+    lessBtn.addEventListener('click', () => R.less && R.less.open(item, o => {
+      if (o.kind === 'item' && sheetApi) sheetApi.close();
+    }));
     function renderSaveBtn() {
       const on = !!item.saved;
-      R.clear(saveBtn, R.icon('bookmark', 'sm'), on ? '已收藏' : '收藏');
+      R.clear(saveBtn, R.icon('bookmark'), R.el('span', on ? '已收藏' : '收藏'));
       saveBtn.classList.toggle('on', on);
       saveBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
       saveBtn.setAttribute('aria-label', on ? '已收藏，点按取消收藏' : '收藏');
@@ -625,9 +639,9 @@
     R.on('saved-changed', offSaved);
 
     function renderNotionBtn(state) {
-      if (state === 'saved') R.clear(notionBtn, R.icon('check', 'sm'), '已存 · 打开');
-      else if (R.safeUrl(item.notion_url || '')) R.clear(notionBtn, R.icon('notion', 'sm'), '在 Notion 打开');
-      else R.clear(notionBtn, R.icon('notion', 'sm'), '存到 Notion');
+      if (state === 'saved') R.clear(notionBtn, R.icon('check'), R.el('span', '已存 · 打开'));
+      else if (R.safeUrl(item.notion_url || '')) R.clear(notionBtn, R.icon('notion'), R.el('span', '打开 Notion'));
+      else R.clear(notionBtn, R.icon('notion'), R.el('span', '存 Notion'));
       notionBtn.setAttribute('aria-label', notionBtn.textContent);
     }
     function renderFoot() {
@@ -721,7 +735,7 @@
     });
 
     render(); renderFoot();
-    R.sheet({ title: '快讯详情', body: content, foot, onClose: () => R.off('saved-changed', offSaved) });
+    sheetApi = R.sheet({ title: '快讯详情', body: content, foot, onClose: () => R.off('saved-changed', offSaved) });
     fetchDetail();
   }
 
@@ -896,6 +910,15 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(openFromLink, 0));
   else setTimeout(openFromLink, 0);
+
+  // 别的页（今天、收藏）打开某条的详情
+  R.openItem = function (id, given) {
+    if (given && given.id != null) { openDetail(given.id, given); return; }
+    R.api.item(id).then(r => { if (r && r.item) openDetail(r.item.id, r.item); })
+      .catch(e => R.toast(e.status === 404 ? '这条消息已经被清理了' : (e.message || '没打开'), 'err'));
+  };
+  // 「这类少推 / 只是这一条」之后刷新信息流（降级和隐藏马上看得到）
+  R.on('less-changed', () => { if (S.root) refreshNow(); });
 
   R.pages = R.pages || {};
   R.pages.feed = { title: '快讯', mount, show, hide, onTabReselect };

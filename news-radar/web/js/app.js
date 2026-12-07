@@ -14,6 +14,7 @@
   R.$$('[data-icon]').forEach(n => n.replaceWith(R.icon(n.dataset.icon)));
 
   function go(name, opt) {
+    if (name === 'today') name = 'digest';   // 推送链接 /#today（「今天」页内部仍叫 digest）
     if (!TABS.includes(name)) name = 'feed';
     const prev = R.state.page;
     if (prev === name) {

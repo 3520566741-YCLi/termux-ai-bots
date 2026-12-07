@@ -48,7 +48,7 @@
       { name: 'x', label: 'X（推特）', tier: 'C', enabled: false, ok_ago: null, error: '', fails: 0, count: 0 },
     ],
     usage: { today_tokens: 123456, cost_cny: 0.42, by_kind: { score: { n: 31, in: 98000, out: 12000 }, verify: { n: 6, in: 9000, out: 800 }, chat: { n: 2, in: 3000, out: 600 } } },
-    settings: { push_threshold: 4, push_unwatched_min: 4, max_push_per_hour: 12, mute_until: 0, channels: ['ntfy', 'webpush'], digest_enabled: true, digest_slots: ['07:30', '12:30', '21:00'] },
+    settings: { push_threshold: 4, push_unwatched_min: 4, max_push_per_hour: 12, mute_until: 0, channels: ['ntfy', 'webpush'], digest_enabled: true, digest_slots: ['07:30', '12:30', '21:00'], calm: true, calm_min: 5, quiet: ['22:30', '07:00'], quiet_major: true, digest_push: true, mac_push: true },
     watch: [
       { id: 1, name: '英伟达', kind: 'stock', symbols: ['NVDA'], keywords: ['英伟达', 'NVIDIA', '黄仁勋'] },
       { id: 2, name: '特斯拉', kind: 'stock', symbols: ['TSLA'], keywords: ['特斯拉', 'Tesla', '马斯克'] },
@@ -77,13 +77,19 @@
 
   const digests = [
     { id: 7, title: '11月24日 午报', created: T - 2 * 3600, n_items: 86, notion_url: '' },
-    { id: 6, title: '11月24日 早报', created: T - 7 * 3600, n_items: 142, notion_url: 'https://www.notion.so/demo' },
+    { id: 6, title: '11月24日 今日三件事', created: T - 7 * 3600, n_items: 142, notion_url: 'https://www.notion.so/demo' },
     { id: 5, title: '11月23日 晚报', created: T - 16 * 3600, n_items: 210, notion_url: '' },
   ];
   function digestFull(d) {
     const refs = {};
     items.slice(0, 7).forEach(it => { refs[it.id] = { id: it.id, title: it.title, url: it.url, source_label: it.source_label, tier: it.tier, score: it.score, rumor: it.rumor, published: it.published }; });
+    const three = /三件事/.test(d.title) ? [
+      { id: 1000, title: '英伟达千亿回购获批，盘后涨 4%', text: '规模创公司纪录，市场把它看成对下季度现金流有信心。' },
+      { id: 995, title: '美 SEC 批准以太坊 ETF 质押', text: 'ETF 持有的 ETH 可以质押拿收益，资金面利好以太坊。' },
+      { id: 998, title: '今晚 21:30 美国 PCE 数据', text: '影响降息预期，今晚美股和币圈波动可能变大。' },
+    ] : [];
     return { ...d, data: {
+      three,
       headline: '英伟达千亿回购点燃科技股，以太坊 ETF 质押获批，加密市场全线走强。',
       watch: [
         { name: '英伟达', trend: 'up', text: '官宣 1000 亿美元回购，盘后涨 4%；台积电 CoWoS 产能扩张进一步缓解供给瓶颈。', ids: [1000, 994] },
@@ -101,6 +107,7 @@
     }, refs };
   }
 
+  let lessRules = [{ id: 901, kind: 'topic', label: '「分析师评级和目标价」这类消息', hits: 14, created: T - 3 * 86400, last_hit: T - 5400 }];
   let chat = [
     { role: 'assistant', text: '你好，我是 Vesper。可以直接告诉我想关注什么、想怎么推送，比如“加上苹果”“静音两小时”“只推 5 分的”。', ts: T - 3600 },
     { role: 'user', text: '把门槛调到 4 分', ts: T - 3500 },
@@ -163,6 +170,35 @@
       status.watch = status.watch.filter(w => w.name !== body.name);
       return { watch: clone(status.watch) };
     }
+    if (method === 'GET' && p === '/api/today') {
+      // 演示：?demo=1&today=morning 看早上的「今日三件事」，默认看中午（午报 + 早上三件事收起）
+      const morning = new URLSearchParams(location.search).get('today') === 'morning';
+      const latest = empty ? null : digests.find(x => x.id === (morning ? 6 : 7));
+      return {
+        now: now(), moment: 'calm', quiet: clone(status.settings.quiet || []), calm: !!status.settings.calm,
+        slots: [{ slot: '07:30', name: '三件事', digest_id: empty ? null : 6 }, { slot: '12:30', name: '午报', digest_id: morning || empty ? null : 7 }, { slot: '21:00', name: '晚报', digest_id: null }],
+        digest: latest ? digestFull(latest) : {}, three: latest && !morning ? digestFull(digests.find(x => x.id === 6)) : null,
+        mac: empty ? [] : [{ id: 1, kind: 'agent_done', title: 'Codex 做完了：重构磁盘面板', body: '', ts: now() - 1500, pushed: true }],
+      };
+    }
+    if (method === 'GET' && p === '/api/less') return { rules: clone(lessRules) };
+    if (method === 'POST' && p === '/api/less/options') {
+      await wait(300);
+      const it = items.find(x => x.id === body.item_id) || items[0];
+      const opts = [];
+      (it.matched || []).slice(0, 1).forEach(n => opts.push({ kind: 'ticker', value: n, label: n + '的例行消息', hint: '小消息、例行数据少推；5 分的大事照推' }));
+      opts.push({ kind: 'topic', value: '["交付量","交付","销量"]', label: '「销量和交付数据」这类消息', hint: '不管哪家公司，比如 交付量、交付、销量' });
+      opts.push({ kind: 'source', value: it.source || 'wallstcn', label: '来自「' + (it.source_label || '这个来源') + '」的消息', hint: '这个来源整体降一档' });
+      opts.push({ kind: 'item', value: String(it.id), label: '只是这一条不感兴趣', hint: '不改以后的筛选' });
+      return { options: opts, score: it.score, protected: it.score >= 5 };
+    }
+    if (method === 'POST' && p === '/api/less/add') {
+      if (body.kind === 'item') return { rule: { id: 0, kind: 'item', label: '只是这一条', hits: 0 } };
+      const r = { id: nextId++, kind: body.kind, label: body.label, hits: 1, created: now(), last_hit: now() };
+      lessRules.unshift(r); return { rule: r };
+    }
+    if (method === 'POST' && p === '/api/less/remove') { lessRules = lessRules.filter(x => x.id !== body.id); return { ok: true }; }
+    if (method === 'POST' && p === '/api/less/undo_item') return { ok: true };
     if (method === 'GET' && p === '/api/digest/latest') return empty ? {} : digestFull(digests[0]);
     if (method === 'GET' && p === '/api/digests') return { items: empty ? [] : clone(digests) };
     if (method === 'GET' && (m = p.match(/^\/api\/digest\/(\d+)$/))) {
@@ -187,6 +223,8 @@
         reply = `已加入关注：${name}。之后和它有关的重要消息会优先推给你。`; changes.push('加入关注：' + name);
       } else if (/静音/.test(text)) {
         status.settings.mute_until = now() + 7200; reply = '好的，两小时内不推送，之后自动恢复。'; changes.push('静音到 ' + R.hm(now() + 7200));
+      } else if (body.item_id) {
+        reply = '这条说的是：英伟达董事会批准新增 1000 亿美元回购。为什么重要：规模创纪录，说明管理层觉得现金流很稳；对你关注的英伟达是短期利好，但回购不等于业绩，下周财报才是关键。接下来看：财报指引和数据中心收入。';
       } else if (/英伟达|NVDA/i.test(text)) {
         reply = '英伟达今天最重要的消息：官宣 1000 亿美元回购（A 级来源，5 分），盘后涨约 4%。另有台积电扩产消息（3 分）。';
       }
