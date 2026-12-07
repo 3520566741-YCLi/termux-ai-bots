@@ -31,7 +31,7 @@ def chat(env: dict, messages: list, kind: str, *, max_tokens: int = 800, tempera
     """返回 DeepSeek 的 message（dict）。失败抛 LLMError。kind 是记账用途：digest / chat / draft。"""
     if not env.get('DEEPSEEK_API_KEY'):
         raise LLMError('没有配置 DeepSeek Key')
-    body = {'model': env.get('DEEPSEEK_MODEL') or 'deepseek-chat', 'messages': messages, 'stream': False,
+    body = {'model': env.get('DEEPSEEK_MODEL') or 'deepseek-flash', 'messages': messages, 'stream': False,
             'max_tokens': max_tokens, 'temperature': temperature}
     if 'reasoner' not in body['model']:
         body['thinking'] = {'type': 'disabled'}
@@ -55,7 +55,8 @@ def chat(env: dict, messages: list, kind: str, *, max_tokens: int = 800, tempera
             client.close()
     usage = data.get('usage') or {}
     with store.opened() as db:
-        store.bump_usage(db, kind, int(usage.get('prompt_tokens') or 0), int(usage.get('completion_tokens') or 0))
+        store.bump_usage(db, kind, int(usage.get('prompt_tokens') or 0), int(usage.get('completion_tokens') or 0),
+                        int(usage.get('prompt_cache_hit_tokens') or 0))
     try:
         return data['choices'][0]['message']
     except (KeyError, IndexError, TypeError):

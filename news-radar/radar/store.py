@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, data TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, text TEXT NOT NULL, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
-  tin INTEGER NOT NULL DEFAULT 0, tout INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, kind));
+  tin INTEGER NOT NULL DEFAULT 0, tout INTEGER NOT NULL DEFAULT 0, thit INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, kind));
 CREATE TABLE IF NOT EXISTS digests (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, slot TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL, title TEXT NOT NULL, data TEXT NOT NULL, since REAL NOT NULL DEFAULT 0, n_items INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS saved (id INTEGER PRIMARY KEY AUTOINCREMENT, target TEXT NOT NULL, kind TEXT NOT NULL,
@@ -65,6 +65,12 @@ CREATE TABLE IF NOT EXISTS memories (uid TEXT PRIMARY KEY, text TEXT NOT NULL, k
 CREATE INDEX IF NOT EXISTS memories_updated ON memories(updated);
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, thash TEXT NOT NULL,
   approved INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, last_seen REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS less_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL,
+  label TEXT NOT NULL, created REAL NOT NULL, hits INTEGER NOT NULL DEFAULT 0, last_hit REAL NOT NULL DEFAULT 0,
+  item_id INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mac_events (id INTEGER PRIMARY KEY AUTOINCREMENT, device TEXT NOT NULL, kind TEXT NOT NULL,
+  key TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, pushed REAL);
+CREATE INDEX IF NOT EXISTS mac_events_ts ON mac_events(ts);
 CREATE TABLE IF NOT EXISTS source_state (name TEXT PRIMARY KEY, ok REAL, err TEXT NOT NULL DEFAULT '',
   fails INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 0);
 '''
@@ -83,6 +89,12 @@ MIGRATIONS = {
     'trimmed': 'trimmed INTEGER NOT NULL DEFAULT 0',     # 1 = 每日清理后只剩标题、来源和原网页链接
     'headline': "headline TEXT NOT NULL DEFAULT ''",     # 推送标题（一句话结论，推送前检查写）
     'keypoint': "keypoint TEXT NOT NULL DEFAULT ''",     # 推送正文的一行关键信息
+    'less': 'less INTEGER NOT NULL DEFAULT 0',           # 被哪条「少推」规则降过级（-1 = 只是这一条不感兴趣）
+    'score0': 'score0 INTEGER',                          # 降级前的原分（撤回规则时恢复）
+}
+DIGEST_MIGRATIONS = {
+    'audio': "audio TEXT NOT NULL DEFAULT ''",           # 这期口播音频文件名（data/radar/audio/）
+    'audio_by': "audio_by TEXT NOT NULL DEFAULT ''",     # 谁合成的：mac（Vesper 的声音）
 }
 
 DEFAULT_SETTINGS = {
@@ -94,6 +106,13 @@ DEFAULT_SETTINGS = {
     'channels': ['ntfy', 'webpush'],   # 只有这两种推送渠道
     'digest_enabled': True,     # 每天三期日报（北京时间，都在 DeepSeek 非高峰时段）
     'digest_slots': ['07:30', '12:30', '21:00'],
+    # 固定时刻（12-07）：早上「今日三件事」、中午和晚上日报；其余时间只推大事，夜里勿扰
+    'calm': True,               # 开着时：日报时刻之外只推 calm_min 分以上
+    'calm_min': 5,
+    'quiet': ['22:30', '07:00'],  # 勿扰时段（北京时间），这段时间不推送
+    'quiet_major': True,        # 勿扰时段里，关注标的的 5 分大事照样推
+    'digest_push': True,        # 每期日报出来时推一条提醒
+    'mac_push': True,           # Mac 上的重要事件（Agent 做完、磁盘快满）推到手机
 }
 
 CHANNELS = ('ntfy', 'webpush')
@@ -155,6 +174,12 @@ def init(path: Optional[Path] = None) -> None:
         for col, ddl in MIGRATIONS.items():   # 旧数据库补新列
             if col not in cols:
                 db.execute(f'ALTER TABLE items ADD COLUMN {ddl}')
+        if 'thit' not in {r[1] for r in db.execute('PRAGMA table_info(usage)')}:
+            db.execute('ALTER TABLE usage ADD COLUMN thit INTEGER NOT NULL DEFAULT 0')
+        dcols = {r[1] for r in db.execute('PRAGMA table_info(digests)')}
+        for col, ddl in DIGEST_MIGRATIONS.items():
+            if col not in dcols:
+                db.execute(f'ALTER TABLE digests ADD COLUMN {ddl}')
         db.execute('CREATE INDEX IF NOT EXISTS items_event ON items(event)')
         db.execute('CREATE INDEX IF NOT EXISTS items_saved ON items(saved) WHERE saved IS NOT NULL')
         if not db.execute('SELECT 1 FROM settings WHERE k="initialized"').fetchone():
@@ -245,16 +270,17 @@ def bj_day(ts: float = None) -> str:
     return time.strftime('%Y-%m-%d', time.gmtime((ts or time.time()) + 8 * 3600))
 
 
-def bump_usage(db: sqlite3.Connection, kind: str, tin: int = 0, tout: int = 0) -> None:
+def bump_usage(db: sqlite3.Connection, kind: str, tin: int = 0, tout: int = 0, hit: int = 0) -> None:
+    """每次 DeepSeek 调用都记账：按用途（kind）分开，tin 里有 thit 个是缓存命中（便宜约 50 倍）。"""
     day = bj_day()
-    db.execute('INSERT INTO usage(day, kind, n, tin, tout) VALUES(?,?,1,?,?) '
-               'ON CONFLICT(day, kind) DO UPDATE SET n=n+1, tin=tin+excluded.tin, tout=tout+excluded.tout',
-               (day, kind, tin, tout))
+    db.execute('INSERT INTO usage(day, kind, n, tin, tout, thit) VALUES(?,?,1,?,?,?) '
+               'ON CONFLICT(day, kind) DO UPDATE SET n=n+1, tin=tin+excluded.tin, tout=tout+excluded.tout, '
+               'thit=thit+excluded.thit', (day, kind, tin, tout, min(hit, tin)))
 
 
 def usage_today(db: sqlite3.Connection) -> dict:
     day = bj_day()
-    return {r['kind']: {'n': r['n'], 'in': r['tin'], 'out': r['tout']}
+    return {r['kind']: {'n': r['n'], 'in': r['tin'], 'out': r['tout'], 'hit': r['thit']}
             for r in db.execute('SELECT * FROM usage WHERE day=?', (day,))}
 
 

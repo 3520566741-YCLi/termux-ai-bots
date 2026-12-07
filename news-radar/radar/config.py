@@ -58,7 +58,7 @@ def settings() -> dict:
     merged = {
         'DEEPSEEK_API_KEY': ds.get('DEEPSEEK_API_KEY', ''),
         'DEEPSEEK_BASE_URL': (ds.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com').rstrip('/'),
-        'DEEPSEEK_MODEL': ds.get('DEEPSEEK_MODEL') or 'deepseek-chat',
+        'DEEPSEEK_MODEL': ds.get('DEEPSEEK_MODEL') or 'deepseek-flash',
     }
     # 别处的 Telegram 机器人 Token 一律不读：讨论文案“发到群”只用 runtime/radar/.env 里专用机器人的 RADAR_DRAFT_TG_*
     merged.update({k: v for k, v in own.items() if not k.startswith('TELEGRAM_')})

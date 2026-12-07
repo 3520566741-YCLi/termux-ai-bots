@@ -214,3 +214,59 @@ async def push(client: httpx.AsyncClient, env: dict, it: dict, channels: list) -
     log.info('push item=%s score=%s %s', it.get('id'), it['score'],
              ' '.join(f'{k}={"ok" if v else "fail"}' for k, v in results.items()))
     return results
+
+
+# ---------- 文字提醒（日报出炉、Mac 上的重要事件）：不是资讯，没有分数 ----------
+async def push_text(client: httpx.AsyncClient, env: dict, title: str, body: str, path: str, channels: list,
+                    priority: int = 3, tag: str = '') -> dict:
+    """推一条短提醒。path 是 Tidings 里的位置（如 /#today）。试运行时只记日志。"""
+    title, body = _cut(title, 60), _cut(body, 160)
+    if env.get('RADAR_DRY_RUN') == '1':
+        log.info('push_text_dry_run tag=%s', tag)
+        return {}
+    base = web_base(env)
+    jobs = []
+    if 'ntfy' in channels:
+        async def ntfy():
+            server, topic = ntfy_target(env)
+            payload = {'topic': topic, 'title': title, 'message': body, 'priority': priority}
+            if base:
+                payload['click'] = base + path
+            headers = {'Authorization': 'Bearer ' + env['RADAR_NTFY_TOKEN']} if env.get('RADAR_NTFY_TOKEN') else {}
+            r = await client.post(server, json=payload, headers=headers, timeout=15)
+            return r.status_code == 200
+        jobs.append(('ntfy', ntfy()))
+    if 'webpush' in channels:
+        async def wp():
+            pem, _pub = vapid_keys()
+            if not pem:
+                return False
+            with store.opened() as db:
+                subs = [(r['endpoint'], r['data']) for r in db.execute('SELECT endpoint, data FROM push_subs')]
+            if not subs:
+                return False
+            payload = json.dumps({'title': title, 'body': body, 'url': path}, ensure_ascii=False)
+            sent, gone = await asyncio.to_thread(_webpush_all, subs, payload, pem)
+            if gone:
+                with store.opened() as db:
+                    db.executemany('DELETE FROM push_subs WHERE endpoint=?', [(g,) for g in gone])
+            return sent > 0
+        jobs.append(('webpush', wp()))
+    results = {}
+    outcomes = await asyncio.gather(*(j for _, j in jobs), return_exceptions=True)
+    for (name, _), res in zip(jobs, outcomes):
+        results[name] = res is True
+        if isinstance(res, Exception):
+            log.warning('push_text_error channel=%s error=%s', name, type(res).__name__)
+    log.info('push_text tag=%s %s', tag, ' '.join(f'{k}={"ok" if v else "fail"}' for k, v in results.items()))
+    return results
+
+
+async def push_digest(client: httpx.AsyncClient, env: dict, d: dict, channels: list) -> dict:
+    """日报出炉提醒：标题 = 这一期名字，正文 = 主线一句话（早上是三件事的标题）。"""
+    data = d.get('data') or {}
+    three = [t['title'] for t in data.get('three') or []]
+    is_three = '三件事' in (d.get('title') or '')
+    title = ('☀️ ' if is_three else '📰 ') + (d.get('title') or 'Tidings 日报').split(' ', 1)[-1]
+    body = ' · '.join(three) if is_three and three else (data.get('headline') or '')
+    return await push_text(client, env, title, body + '\n点开可以听', '/#today', channels, priority=3, tag='digest')

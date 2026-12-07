@@ -10,7 +10,7 @@ import time
 
 import httpx
 
-from .text import RUMOR_WORDS, has_any, rule_score
+from .text import RUMOR_WORDS, URGENT_WORDS, has_any, rule_score
 
 log = logging.getLogger('radar')
 BATCH = 20
@@ -68,6 +68,36 @@ def _clean_result(raw: dict, ids: set) -> dict:
     return out
 
 
+# 本机初筛（12-07，省 DeepSeek）：明显的噪音和单纯的价格点位播报不送模型，直接本地打分。
+# 借鉴 Deck 资讯页 manager/newsroom/curate.py 的屏蔽词思路；只挡没命中关注、也没有紧急词的条目，宁可放过不可错杀。
+NOISE_RE = re.compile(r'广告|赞助|软文|招聘|诚聘|内推|抽奖|空投领取|优惠券|限时特惠|直播预告|网络研讨会|'
+                      r'\bsponsored\b|\badvertorial\b|\bgiveaway\b|\bwebinar\b|\bpromo code\b|\bwe.?re hiring\b', re.I)
+TICK_RE = re.compile(r'(站上|跌破|突破|升破|失守|回落至|报)\s*[\d,.]+\s*(美元|USDT|点|万)|'
+                     r'(涨|跌)(幅)?\s*[\d.]+\s*%|日内(涨|跌)')
+PCT_RE = re.compile(r'([\d.]+)\s*%')
+
+
+def prefilter(items: list) -> tuple:
+    """返回 (本地打分结果 {id: {...}}, 仍要送 DeepSeek 的条目)。"""
+    local, rest = {}, []
+    for it in items:
+        text = it['title'] + ' ' + (it.get('body') or '')[:300]
+        if it.get('matched') or has_any(text, URGENT_WORDS):
+            rest.append(it)
+            continue
+        if NOISE_RE.search(text):
+            score = 1
+        elif TICK_RE.search(it['title']) and len(it['title']) <= 60 and \
+                all(float(x) < 10 for x in PCT_RE.findall(text) if x.replace('.', '', 1).isdigit()):
+            score = 2   # 单纯点位播报：和提示词里的“给 2 分”一致，不用问模型
+        else:
+            rest.append(it)
+            continue
+        local[it['id']] = {'score': score, 'rumor': 1 if it.get('tier') == 'C' else 0, 'tickers': '', 'summary': '',
+                           'event': '', 'scored_by': 'local'}
+    return local, rest
+
+
 def rule_results(items: list) -> dict:
     out = {}
     for it in items:
@@ -93,7 +123,8 @@ async def score_batch(client: httpx.AsyncClient, env: dict, items: list, watch_n
     content = data['choices'][0]['message'].get('content') or '{}'
     result = _clean_result(json.loads(content), {it['id'] for it in items})
     usage = data.get('usage') or {}
-    return result, {'in': int(usage.get('prompt_tokens') or 0), 'out': int(usage.get('completion_tokens') or 0)}
+    return result, {'in': int(usage.get('prompt_tokens') or 0), 'out': int(usage.get('completion_tokens') or 0),
+             'hit': int(usage.get('prompt_cache_hit_tokens') or 0)}
 
 
 VERIFY_SYSTEM = '''你在推送前做最后一道检查。给你一条“候选快讯”和过去 24 小时库里的相关旧消息（含发布时间和来源可信度）。
@@ -137,7 +168,8 @@ async def verify(client: httpx.AsyncClient, env: dict, cand: dict, context: list
              'major': str(raw.get('m', 1)) != '0',
              'headline': str(raw.get('h') or '')[:40], 'keypoint': str(raw.get('k') or '')[:60],
              'why': str(raw.get('why') or '')[:80], 'summary': str(raw.get('z') or '')[:200]},
-            {'in': int(usage.get('prompt_tokens') or 0), 'out': int(usage.get('completion_tokens') or 0)})
+            {'in': int(usage.get('prompt_tokens') or 0), 'out': int(usage.get('completion_tokens') or 0),
+             'hit': int(usage.get('prompt_cache_hit_tokens') or 0)})
 
 
 def finalize(items: list, results: dict) -> dict:
