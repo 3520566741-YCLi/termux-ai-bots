@@ -127,6 +127,47 @@ def use_code(given: str) -> bool:
         return True
 
 
+# ---------- 扫码登录票（12-07）：二维码里放一张 10 分钟有效、只能用一次的长随机票，扫完就登录 ----------
+TICKET_TTL = 600
+
+
+def ticket_path() -> Path:
+    return token_path().with_name('login_ticket')
+
+
+def new_ticket() -> str:
+    """生成一张新的扫码登录票（旧票作废）。票有 256 位随机，猜不中，所以不计入登录码的失败次数。"""
+    tk = secrets.token_urlsafe(32)
+    path = ticket_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = os.umask(0o077)
+    try:
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'h': hashlib.sha256(tk.encode()).hexdigest(), 'exp': time.time() + TICKET_TTL}))
+        os.replace(tmp, path)
+    finally:
+        os.umask(old)
+    return tk
+
+
+def use_ticket(given: str) -> bool:
+    if not re.fullmatch(r'[A-Za-z0-9_-]{40,60}', given or ''):
+        return False
+    with _code_lock:
+        path = ticket_path()
+        try:
+            rec = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False
+        if time.time() > float(rec.get('exp', 0)):
+            path.unlink(missing_ok=True)
+            return False
+        if not hmac.compare_digest(hashlib.sha256(given.encode()).hexdigest(), str(rec.get('h', ''))):
+            return False
+        path.unlink(missing_ok=True)   # 用一次就失效（截图被别人看到也只能晚一步）
+        return True
+
+
 def check_login(given: str) -> str:
     """'ok' / 'bad' / 'locked'。长口令（144 位随机）猜不中，不受锁定影响，这样别人乱试也锁不住主人；
     6 位登录码才计次数：10 分钟最多 10 次，一个码错 5 次作废。"""
@@ -134,6 +175,8 @@ def check_login(given: str) -> str:
     if not given:
         return 'bad'
     if hmac.compare_digest(given.encode(), token().encode()):
+        return 'ok'
+    if use_ticket(given):
         return 'ok'
     if not re.fullmatch(r'\d{6}', given):
         return 'bad'
@@ -764,6 +807,13 @@ def mem_post(path: str, headers, body: dict) -> dict:
         log.info('mem_pair_request device=%s', dev)
         return {'device': dev, 'note': '请在手机网页“我的 → 记忆同步”里点允许'}
     dev = sync_device(headers)
+    if path == '/api/mem/loginqr':
+        # 12-07：已配对的 Mac（Deck 设置 → Tidings）要一张扫码登录票，给新手机/换手机用。只有手机上点过「允许」的设备才能要
+        base = notify.web_base(config.settings())
+        if not base:
+            raise ApiError('这台 Tidings 还没有手机能打开的 HTTPS 地址（先开 tailscale serve）', 409)
+        log.info('mem_loginqr device=%s', dev['id'])
+        return {'url': f'{base}/login?t={new_ticket()}', 'expires': int(time.time()) + TICKET_TTL}
     if path == '/api/mem/event':
         try:
             with store.opened() as db:
@@ -955,7 +1005,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(429, {'error': '登录码输错太多次，10 分钟后再试（用长口令链接不受影响）'})
                 log.info('login_fail via=form len=%d', len(given.strip()))
                 return self.json(403, {'error': '口令或登录码不对（登录码 10 分钟内有效、只能用一次）'})
-            if url.path in ('/api/mem/pair', '/api/mem/sync', '/api/mem/event', '/api/mem/audio'):
+            if url.path in ('/api/mem/pair', '/api/mem/sync', '/api/mem/event', '/api/mem/audio', '/api/mem/loginqr'):
                 return self.json(200, mem_post(url.path, self.headers, body))
             if not self.authed():
                 return self.json(401, {'error': '请先登录'})

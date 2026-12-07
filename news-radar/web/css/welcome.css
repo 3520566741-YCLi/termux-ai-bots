@@ -1,0 +1,16 @@
+/* 第一次打开的引导（js/welcome.js）：加主屏幕 → 开启通知 → 测试推送。实心底，不叠半透明 */
+.wl { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 4px 4px 8px; }
+.wl-hero { width: 72px; height: 72px; border-radius: 18px; display: grid; place-items: center; overflow: hidden; }
+.wl-hero img { width: 72px; height: 72px; border-radius: 16px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.wl-hero.wl-bell, .wl-hero.wl-ok { background: color-mix(in srgb, var(--tint) 14%, var(--bg-2)); color: var(--tint); border-radius: 50%; }
+.wl-hero.wl-ok { background: color-mix(in srgb, var(--green) 16%, var(--bg-2)); color: var(--green); }
+.wl-hero .i { width: 34px; height: 34px; }
+.wl-lead { margin: 0; font-size: 16px; line-height: 1.5; text-align: center; color: var(--ink); max-width: 34em; }
+.wl-note { margin: 0; min-height: 1.4em; font-size: 14px; line-height: 1.45; text-align: center; color: var(--ink-2); }
+.wl-note.wl-err { color: var(--red); }
+.wl-big { width: 100%; min-height: 52px; font-size: 17px; font-weight: 600; border-radius: 14px; }
+.wl-big[disabled] { opacity: .6; }
+.wl-steps { list-style: none; margin: 0; padding: 4px 0 0; width: 100%; }
+.wl-steps li { display: flex; align-items: center; gap: 12px; padding: 8px 2px; font-size: 16px; line-height: 1.4; }
+.wl-step-ic { width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--tint) 12%, var(--bg-2)); color: var(--tint); }

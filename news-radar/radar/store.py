@@ -103,7 +103,7 @@ DEFAULT_SETTINGS = {
     'max_push_per_hour': 12,
     'mute_until': 0,
     'llm_daily_batches': 400,   # 每天最多调用 DeepSeek 打分多少批（每批最多 20 条），超出后只用关键词规则
-    'channels': ['ntfy', 'webpush'],   # 只有这两种推送渠道
+    'channels': ['webpush'],   # 只有 ntfy / webpush 两种；新装默认只开网页推送（见 default_channels）
     'digest_enabled': True,     # 每天三期日报（北京时间，都在 DeepSeek 非高峰时段）
     'digest_slots': ['07:30', '12:30', '21:00'],
     # 固定时刻（12-07）：早上「今日三件事」、中午和晚上日报；其余时间只推大事，夜里勿扰
@@ -166,6 +166,18 @@ def backup(keep: int = 7) -> str:
     return target.name
 
 
+def default_channels() -> list:
+    """新装默认只用网页推送：iPhone 不用另装 App，内容端到端加密，不经过 ntfy.sh。
+    以前用过 ntfy 的（已有 ntfy 主题文件）保持 ntfy + 网页推送不变；装不上 pywebpush 的机器退回 ntfy。"""
+    if (config.DATA / 'ntfy_topic').exists():
+        return ['ntfy', 'webpush']
+    try:
+        import pywebpush  # noqa: F401
+    except ImportError:
+        return ['ntfy']
+    return ['webpush']
+
+
 def init(path: Optional[Path] = None) -> None:
     p = path or config.DB_PATH
     with opened(path) as db:
@@ -188,6 +200,9 @@ def init(path: Optional[Path] = None) -> None:
                 db.execute('INSERT OR IGNORE INTO watch(name, kind, symbols, keywords, created) VALUES(?,?,?,?,?)',
                            (name, kind, json.dumps(symbols), json.dumps(keywords, ensure_ascii=False), now))
             db.execute('INSERT INTO settings VALUES("initialized", "1")')
+        if not db.execute('SELECT 1 FROM settings WHERE k="channels"').fetchone():
+            # 12-07：推送渠道定一次就写进库，以后改默认值也不会悄悄改掉老用户的渠道
+            db.execute('INSERT INTO settings VALUES("channels", ?)', (json.dumps(default_channels()),))
     for f in (p, p.with_name(p.name + '-wal'), p.with_name(p.name + '-shm')):   # 聊天和记忆在库里，只给自己读
         try:
             os.chmod(f, 0o600)
