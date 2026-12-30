@@ -6,7 +6,7 @@
 (function (R) {
   R.pages = R.pages || {};
   R.state = { status: null, page: null };
-  const TABS = ['feed', 'digest', 'vault', 'chat', 'settings'];
+  const TABS = ['feed', 'digest', 'hits', 'vault', 'chat', 'settings'];
   const scrollMemo = {};
   const mounted = {};
 

@@ -203,3 +203,22 @@ Item 多了 `"less": 0`（>0 = 被哪条规则降过级，-1 = 只是这一条�
 - `POST /api/mem/loginqr`（记忆同步设备令牌，已在手机上批准的 Mac 才行）→ `{url, expires}`：一张 10 分钟有效、只能用一次的扫码登录票，Deck 设置 → Tidings 用它给手机出二维码。没有 HTTPS 地址时 409。
 - `/login?t=<票>`：和长口令、6 位登录码同一个入口；票用一次就作废，不计入登录码的失败次数。
 - 前端 `js/welcome.js`：登录后第一次打开自动引导（iPhone 未加主屏幕 → 加主屏幕；已加 → 开启通知 + 测试推送）。演示模式下 `?demo=1&welcome=a2hs|notify|nopush` 直接看某一步。
+
+## 12-30 爆款（产品机会雷达）
+
+给「做产品」用：按客户群抓创客/设计/新加坡本地的公开资讯，本机初筛（0 次 DeepSeek），每天一次深度分析（默认 20:30，记账用途 `hits`）。
+前端：`js/hits.js`（第六个页签 `#hits`）、`css/hits.css`、演示数据 `js/mock-hits.js`。pulse 多一块 `hits` 版本号。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/hits?seg=&view=` | 一次拿全：`segments`、`cards`（机会卡）、`fruits`（灵感果实）、`week`（本周趋势，周日那次写）、`signals`（最近 3 天本机初筛信号）、`last_run`、`settings`、`counts{saved,follow}`、`signals_today`。`view=saved|follow` 只看收藏/跟进 |
+| POST | `/api/hits/card` | `{id, action, note?}`，action = save / unsave / follow / unfollow / dismiss / undismiss / note。dismiss 的标题会写进下次分析提示（类似的别再写） |
+| POST | `/api/hits/segment` | `{segment:{key?, name, brief, needs, keywords[], queries[], quota, enabled}}` 新增或修改（同 key 是修改），最多 12 个 |
+| POST | `/api/hits/segment/remove` | `{key}`，至少留一个 |
+| POST | `/api/hits/settings` | `hits_enabled` / `hits_slot`（"20:30"）/ `hits_push` / `hits_push_min`（3~5）/ `hits_profile` |
+| POST | `/api/hits/run` | 现在分析一次（每天最多手动 3 次，不推送） |
+| POST | `/api/chat` | 多了 `hit_id`：爆款页「问 Vesper」，把那张卡作为数据附上 |
+
+机会卡字段：`title signal why ideas[{kind: 3D打印|硬件|定制|服务, text}] edge risk next window potential urgency refs sources[]`；
+灵感果实（`kind: fruit`）：`from point sg mine refs sources[]`。每张卡的 `refs` 必须是候选里的资讯编号，没依据的卡后端直接丢掉。
+推送：潜力和紧迫度都 ≥ `hits_push_min` 的卡，一天最多一条，勿扰时段不推，点开到 `/#hits`。

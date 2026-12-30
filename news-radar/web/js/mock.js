@@ -124,6 +124,10 @@
     await wait(/draft|chat$|generate|notion|config/.test(p) && method === 'POST' ? 1400 : 350 + Math.random() * 250);
     if (mode === 'error') { if (p === '/api/feed' || p === '/api/status') throw new R.api.ApiError('连不上 Tidings', 0, true); fail(); }
     const empty = mode === 'empty';
+    if (p.startsWith('/api/hits') && R.mockHits) {   // 爆款页（mock-hits.js）
+      const r = await R.mockHits(method, p, q, body || {}, empty);
+      if (r !== undefined) return r;
+    }
 
     if (method === 'GET' && p === '/api/status') {
       const s = clone(status); s.now = now();
@@ -223,6 +227,8 @@
         reply = `已加入关注：${name}。之后和它有关的重要消息会优先推给你。`; changes.push('加入关注：' + name);
       } else if (/静音/.test(text)) {
         status.settings.mute_until = now() + 7200; reply = '好的，两小时内不推送，之后自动恢复。'; changes.push('静音到 ' + R.hm(now() + 7200));
+      } else if (body.hit_id) {
+        reply = '先说结论：值得做个小样验证。给谁：桌搭和智能家居入门的人，新加坡 HDB 书桌小，旋钮屏刚好。成本：模组约 50 美元 + 打印底座十几块，零售可以定在 129～169 新币。怎么领先：配置网页和每月新表盘是别人抄不走的。这周先做：打印三种底座拍图，看收藏和私信数量。';
       } else if (body.item_id) {
         reply = '这条说的是：英伟达董事会批准新增 1000 亿美元回购。为什么重要：规模创纪录，说明管理层觉得现金流很稳；对你关注的英伟达是短期利好，但回购不等于业绩，下周财报才是关键。接下来看：财报指引和数据中心收入。';
       } else if (/英伟达|NVDA/i.test(text)) {
@@ -321,7 +327,7 @@
     const top = items.reduce((m, x) => Math.max(m, x.id), 0);
     return Promise.resolve({ feed: top + '.' + items.filter(x => x.saved).length + '.' + items.filter(x => x.notion_url).length, top,
       saved: String(items.filter(x => x.saved).length), digest: digests[0] ? digests[0].id : 0, chat: chat.length,
-      status: JSON.stringify(status.settings).length + '.' + status.watch.length + '.' + status.memory.pending_devices });
+      status: JSON.stringify(status.settings).length + '.' + status.watch.length + '.' + status.memory.pending_devices, hits: '1' });
   }
   R.mock = { handle, mode, pulse };
 })(window.R);
