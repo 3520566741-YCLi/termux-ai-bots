@@ -220,5 +220,5 @@ Item 多了 `"less": 0`（>0 = 被哪条规则降过级，-1 = 只是这一条�
 | POST | `/api/chat` | 多了 `hit_id`：爆款页「问 Vesper」，把那张卡作为数据附上 |
 
 机会卡字段：`title signal why ideas[{kind: 3D打印|硬件|定制|服务, text}] edge risk next window potential urgency refs sources[]`；
-灵感果实（`kind: fruit`）：`from point sg mine refs sources[]`。每张卡的 `refs` 必须是候选里的资讯编号，没依据的卡后端直接丢掉。
+灵感果实（`kind: fruit`）：`from point sg mine refs sources[]`。每张卡的 `refs` 必须是候选里的资讯编号，没依据的卡后端直接丢掉。机会卡和灵感果实都带 `gate{fresh,gap,doable}`（前沿 / 新加坡缺 / 做得出，12-30 Mitchell 定的选题硬门槛），三条缺一条后端也丢掉；旧卡没有 `gate`，页面不显示这块。
 推送：潜力和紧迫度都 ≥ `hits_push_min` 的卡，一天最多一条，勿扰时段不推，点开到 `/#hits`。

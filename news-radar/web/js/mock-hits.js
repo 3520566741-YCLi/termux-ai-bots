@@ -24,13 +24,13 @@
   ].map(r => ({ id: r[0], title: r[1], url: 'https://example.com/s/' + r[0], source: r[2], published: T - r[3] * 3600, segs: r[4], lscore: r[5], confirms: r[6], sent: r[7] }));
   const src = id => { const s = signals.find(x => x.id === id); return { id, title: s.title, url: s.url, source: s.source, published: s.published, confirms: s.confirms }; };
   let cards = [
-    { id: 1, kind: 'card', seg: 'desk-maker', title: '旋钮小屏：桌面控制台的入门款', potential: 5, urgency: 4, window: '4~8 周',
+    { gate: { fresh: '50 美元的 ESP32 旋钮触屏 12 月才上市', gap: '本地只有散件，没有开箱即用的桌面控制器（推断：Shopee/Carousell 搜不到成品）', doable: '现成模组 + 打印底座，单台成本约 80 新币' }, id: 1, kind: 'card', seg: 'desk-maker', title: '旋钮小屏：桌面控制台的入门款', potential: 5, urgency: 4, window: '4~8 周',
       signal: 'VIEWE 推出 50 美元的 ESP32 旋钮触屏，M5Stack 新 Cardputer 也在推 Linux 小屏，桌面小控制器连着两周被多家报道。',
       why: '桌搭人群想要「拧一下就能调音量、看天气、控智能家居」的东西，但现成品要自己刷固件，普通人用不了。',
       ideas: [{ kind: '硬件', text: '基于现成旋钮屏模组做开箱即用版：预装 Home Assistant 面板和媒体控制' }, { kind: '3D打印', text: '可换的桌面底座和面罩：木纹、金属感、键帽同色系' }, { kind: '定制', text: '按用户的桌搭配色和常用 App 出一套界面主题' }],
       edge: '自己写配置网页，每月出新表盘和底座，别人抄外壳抄不到软件和社区。', risk: '模组供货和 IMDA 无线设备注册要先问清楚。', next: '买两块 DeskNob 模组，打印三种底座，发小红书和 HardwareZone 看反应。',
       refs: [101, 102], sources: [src(101), src(102)], created: T - 3600 * 2, run_id: 3, state: '', saved: null, note: '', pushed: T - 3600 * 2 },
-    { id: 2, kind: 'card', seg: 'film-photo', title: '手机「相机化」握把，配胶片味', potential: 4, urgency: 3, window: '2~3 个月',
+    { gate: { fresh: '带长焦的相机握把这个月刚发布', gap: '新加坡只有大牌通用握把，没有胶片风可换前脸（推断）', doable: '打印前脸 + 磁吸件，BLE 快门用现成小板' }, id: 2, kind: 'card', seg: 'film-photo', title: '手机「相机化」握把，配胶片味', potential: 4, urgency: 3, window: '2~3 个月',
       signal: 'Telesin 给新 iPhone 出了带长焦的相机握把，PetaPixel 报道后讨论很多。',
       why: '用手机拍街景的人想要实体快门和握持感，新加坡通勤党在地铁、组屋走廊拍照很多，又不想背相机。',
       ideas: [{ kind: '3D打印', text: 'MagSafe 握把 + 可换前脸（徕卡风、胶片机风）' }, { kind: '硬件', text: '握把里放 BLE 快门键和小拨轮，调曝光' }],
@@ -38,9 +38,9 @@
       refs: [103], sources: [src(103)], created: T - 3600 * 2, run_id: 3, state: 'follow', saved: T - 3000, note: '', pushed: null },
   ];
   let fruits = [
-    { id: 11, kind: 'fruit', seg: 'desk-maker', from: 'LDK 金属键帽（日本）', point: '金属做出的「重量感」和小批量限定', sg: 'QWERTYQOP 已在本地上架，说明有人愿意为桌面质感买单；本地湿热要注意防锈涂层',
+    { gate: { fresh: '金属质感小批量桌面件今年在欧美起势', gap: '本地有键帽，没有配 HDB 小书桌的整套', doable: '打印件 + 金属漆，不用开模' }, id: 11, kind: 'fruit', seg: 'desk-maker', from: 'LDK 金属键帽（日本）', point: '金属做出的「重量感」和小批量限定', sg: 'QWERTYQOP 已在本地上架，说明有人愿意为桌面质感买单；本地湿热要注意防锈涂层',
       mine: '3D 打印 + 金属漆的键帽和腕托套装，按 HDB 小书桌尺寸配', refs: [104], sources: [src(104)], created: T - 7200, run_id: 3, state: '', saved: null, note: '' },
-    { id: 12, kind: 'fruit', seg: 'hdb-home', from: '书店风装修（Kinokuniya 灵感）', point: '把书架当成家里的主角', sg: '组屋墙不好钻、租屋不能钻：要免钻、能拆走',
+    { gate: { fresh: '书店风家居最近在小红书和 Pinterest 走红', gap: '组屋免钻展示格本地几乎没有', doable: '打印卡扣 + 现成木板' }, id: 12, kind: 'fruit', seg: 'hdb-home', from: '书店风装修（Kinokuniya 灵感）', point: '把书架当成家里的主角', sg: '组屋墙不好钻、租屋不能钻：要免钻、能拆走',
       mine: '免钻可拼接的书立和展示格，用打印件做卡扣，尺寸按组屋常见墙面', refs: [106], sources: [src(106)], created: T - 7200, run_id: 3, state: '', saved: null, note: '' },
   ];
   const week = { created: T - 86400 * 2, title: '桌面小屏和「可玩」相机配件同时升温', trends: [

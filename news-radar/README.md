@@ -37,7 +37,7 @@
 - 客户群（可在网页「调整」或让 Vesper 改）：影像玩家、桌面创客小硬件（主线），HDB 家居适配（副线），变现与合规（横向）；
 - 来源：Hackaday、Hackster、CNX、Adafruit、3D Printing Industry、Prusa、Yanko、PetaPixel、Product Hunt、Hacker News、Reddit、新加坡热搜、TheSmartLocal、Vulcan Post，加按客户群拼的新加坡 Google 新闻搜索（可用 site:），每 1~2 小时抓一次；
 - 本机初筛：屏蔽词、7 天跨源去重、关键词打本地分，不花 DeepSeek；
-- 每天 20:30（半价时段）一次 DeepSeek：机会卡（信号/为什么/可以做/怎么领先/要验证/这周先做）+ 灵感果实（借鉴欧美新品 → 新加坡化 → 你的版本），周日那次顺带写本周趋势；
+- 每天 20:30（半价时段）一次 DeepSeek：机会卡（信号/为什么/可以做/怎么领先/要验证/这周先做）+ 灵感果实（借鉴欧美新品 → 新加坡化 → 你的版本），周日那次顺带写本周趋势；每张卡都要过三条硬门槛：比较前沿、新加坡比较缺、自己做得出来，缺一条不出卡；
 - 好机会推一条（一天最多一条，勿扰不推）；收藏/跟进/不感兴趣会影响下次分析。代码 `radar/hits.py`，接口见 web/API.md「爆款」。
 
 ## 省钱设计（DeepSeek）
