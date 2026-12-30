@@ -42,7 +42,8 @@ class Source:
 
     def backoff(self) -> None:
         self.fails += 1
-        self.next_run = time.time() + min(300, self.interval * (2 ** min(self.fails, 6)))   # 最多等 5 分钟，断网恢复后很快接上
+        # 最多等 5 分钟，断网恢复后很快接上；本来就隔很久的源（爆款雷达 1~2 小时）失败了也不会比平时抓得更勤
+        self.next_run = time.time() + min(max(300, self.interval), self.interval * (2 ** min(self.fails, 6)))
 
     def ok(self) -> None:
         self.fails = 0
