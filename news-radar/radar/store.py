@@ -200,6 +200,8 @@ def init(path: Optional[Path] = None) -> None:
                 db.execute('INSERT OR IGNORE INTO watch(name, kind, symbols, keywords, created) VALUES(?,?,?,?,?)',
                            (name, kind, json.dumps(symbols), json.dumps(keywords, ensure_ascii=False), now))
             db.execute('INSERT INTO settings VALUES("initialized", "1")')
+        from . import hits
+        hits.init(db)   # 爆款雷达（12-30）自己的几张表
         if not db.execute('SELECT 1 FROM settings WHERE k="channels"').fetchone():
             # 12-07：推送渠道定一次就写进库，以后改默认值也不会悄悄改掉老用户的渠道
             db.execute('INSERT INTO settings VALUES("channels", ?)', (json.dumps(default_channels()),))

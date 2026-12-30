@@ -14,7 +14,7 @@ import httpx
 
 from datetime import datetime
 
-from . import config, digest, images, less, llm, notify, scorer, store
+from . import config, digest, hits, images, less, llm, notify, scorer, store
 from .sources import Source, build_sources, run_source
 from .text import fingerprint, match_watch, similar
 
@@ -84,6 +84,9 @@ class Engine:
     async def _fetch_once(self, src: Source) -> None:
         with store.opened() as db:
             watch = store.watchlist(db)
+            if src.meta.get('hit') and not hits.settings(db)['hits_enabled']:
+                src.next_run = time.time() + 600   # 爆款雷达关着：不抓，10 分钟后再看开关
+                return
         try:
             items = await asyncio.wait_for(run_source(self.client, src, watch), timeout=90)   # 总时长上限
         except Exception as e:   # 任何源出错都不影响别的源
@@ -95,6 +98,13 @@ class Engine:
             return
         src.ok()
         self.last_fetch = time.time()
+        if src.meta.get('hit'):   # 爆款雷达的来源：进自己的表，不打分、不推送（每天一次深度分析）
+            new = await asyncio.to_thread(hits.ingest, items)
+            with store.opened() as db:
+                store.source_result(db, src.name, count=new)
+            if new:
+                log.info('source_ok source=%s new=%s', src.name, new)
+            return
         # 只有这个源第一次跑（库里还没有它的消息）才把抓到的当积压不推；重启后停机期间的新消息照常推
         if not src.seen:
             with store.opened() as db:
@@ -381,6 +391,7 @@ class Engine:
                 with store.opened() as db:
                     trimmed = store.daily_trim(db)
                     store.prune(db)
+                    hits.prune(db)
                 if trimmed:
                     log.info('daily_trim items=%s', trimmed)
                 if trimmed or time.time() - last_sweep > 6 * 3600:
@@ -427,6 +438,41 @@ class Engine:
                 log.warning('digest_error error=%s', e)
             except Exception:
                 log.exception('digest_loop_error')
+
+    async def hits_loop(self) -> None:
+        """爆款雷达：每天到点（默认 20:30）分析一次，好机会推一条（一天最多一条）。失败 15 分钟后再试，最多 3 次。"""
+        tried: dict = {}
+        while True:
+            await asyncio.sleep(60)
+            try:
+                now_bj = datetime.now(llm.BJ)
+                key = f'{now_bj:%Y-%m-%d}'
+                n, last = tried.get(key, (0, 0.0))
+                with store.opened() as db:
+                    due = hits.due(db, now_bj)
+                if not due or n >= 3 or time.time() - last < 900 or not self.llm_ok():
+                    continue
+                tried = {key: (n + 1, time.time())}
+                run = await asyncio.to_thread(hits.analyze, self.env)
+                await self.push_hit(run)
+            except llm.LLMError as e:
+                log.warning('hits_error error=%s', e)
+            except Exception:
+                log.exception('hits_loop_error')
+
+    async def push_hit(self, run: dict) -> None:
+        with store.opened() as db:
+            card = hits.pick_push(db, run, datetime.now(llm.BJ))
+            channels = list(store.get_settings(db)['channels'])
+        if not card:
+            return
+        title = '💡 爆款机会：' + card['title']
+        body = ' · '.join(x for x in [card.get('seg_name'), ('窗口 ' + card['window']) if card.get('window') else ''] if x)
+        body = (body + '\n' if body else '') + (card.get('why') or card.get('signal') or '')
+        res = await notify.push_text(self.client, self.env, title, body, '/#hits', channels, priority=3, tag='hits')
+        if not res or any(res.values()):
+            with store.opened() as db:
+                db.execute('UPDATE hit_cards SET pushed=? WHERE id=?', (time.time(), card['id']))
 
     async def sleep_watch(self) -> None:
         """发现机器睡过一觉（Mac 合盖等）就打开补推窗口：醒来后抓到的大事合成一条推，窗口结束发出。"""
@@ -487,4 +533,4 @@ class Engine:
     async def run(self) -> None:
         await self.recover_unpushed()
         await asyncio.gather(self.fetch_loop(), self.score_loop(), self.housekeeping(), self.digest_loop(),
-                             self.image_loop(), self.sleep_watch())
+                             self.image_loop(), self.sleep_watch(), self.hits_loop())
