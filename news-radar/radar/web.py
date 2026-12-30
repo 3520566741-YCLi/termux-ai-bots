@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import assistant, config, digest, draft, images, less, llm, macbridge, memory, notify, notion, store
+from . import assistant, config, digest, draft, hits, images, less, llm, macbridge, memory, notify, notion, store
 from .sources import build_sources
 
 log = logging.getLogger('radar')
@@ -279,6 +279,7 @@ def pulse() -> dict:
         mac = db.execute('SELECT COALESCE(MAX(id), 0) FROM mac_events').fetchone()[0]
         aud = db.execute("SELECT COUNT(*) FROM digests WHERE audio != ''").fetchone()[0]
         lr = db.execute('SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(hits), 0) FROM less_rules').fetchone()
+        hv = hits.version(db)
         # 设置/关注/静音/记忆/待批准设备：只在用户或 Mac 同步改动时变，心跳不算
         st = [db.execute('SELECT group_concat(k || "=" || v, ";") FROM (SELECT k, v FROM settings ORDER BY k)').fetchone()[0],
               db.execute('SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(length(symbols) + length(keywords)), 0) FROM watch').fetchone(),
@@ -291,7 +292,7 @@ def pulse() -> dict:
     status_v = hashlib.sha1(json.dumps([[tuple(x) if x is not None and not isinstance(x, str) else x for x in st], env_m, saved_n[0]]).encode()).hexdigest()[:12]
     feed_v = '%d.%d.%d.%d.%d.%d' % (top, r[0], r[1], r[2], r[3], r[4])
     return {'feed': feed_v, 'top': top, 'saved': '%d.%d' % (saved_n[0], int(saved_n[1])), 'digest': '%d.%d' % (dig, aud),
-            'chat': chat, 'status': status_v, 'mac': mac, 'less': '%d.%d.%d' % tuple(lr)}
+            'chat': chat, 'status': status_v, 'mac': mac, 'less': '%d.%d.%d' % tuple(lr), 'hits': hv}
 
 
 def pulse_etag(p: dict) -> str:
@@ -538,8 +539,8 @@ def do_chat(env: dict, body: dict) -> dict:
     text = _str(body.get('text'), 1000)
     if not text:
         raise ApiError('说点什么吧')
-    item_id = body.get('item_id')
-    return assistant.reply(env, text, _int(item_id) if item_id else 0)
+    item_id, hit_id = body.get('item_id'), body.get('hit_id')
+    return assistant.reply(env, text, _int(item_id) if item_id else 0, _int(hit_id) if hit_id else 0)
 
 
 @heavy
@@ -570,8 +571,43 @@ def do_push_test(env: dict) -> dict:
     return {'result': asyncio.run(go())}
 
 
+@heavy
+def do_hits_run(env: dict) -> dict:
+    return {'run': hits.analyze(env, manual=True)}
+
+
+def hits_post(env: dict, path: str, body: dict) -> dict:
+    """爆款页的改动：机会卡反馈、客户群增删改、设置、手动分析。"""
+    if path == '/api/hits/run':
+        return do_hits_run(env)
+    with store.opened() as db:
+        try:
+            if path == '/api/hits/card':
+                return {'card': hits.card_action(db, _int(body.get('id')), _str(body.get('action'), 12),
+                                                 _str(body.get('note'), 200))}
+            if path == '/api/hits/segment':
+                seg = body.get('segment')
+                if not isinstance(seg, dict):
+                    raise ApiError('缺客户群')
+                return {'segment': hits.upsert_segment(db, seg), 'segments': hits.segments(db)}
+            if path == '/api/hits/segment/remove':
+                if len(hits.segments(db)) <= 1:
+                    raise ApiError('至少留一个客户群')
+                hits.remove_segment(db, _str(body.get('key'), 24))
+                return {'segments': hits.segments(db)}
+            if path == '/api/hits/settings':
+                return {'changes': hits.set_settings(db, body), 'settings': hits.settings(db)}
+        except KeyError as e:
+            raise ApiError(str(e).strip("'"), 404)
+        except ValueError as e:
+            raise ApiError(str(e))
+    raise ApiError('没有这个接口', 404)
+
+
 def handle_post(path: str, body: dict) -> dict:
     env = config.settings()
+    if path.startswith('/api/hits/'):
+        return hits_post(env, path, body)
     if path == '/api/settings':
         with store.opened() as db:
             assistant.apply_settings(db, body)
@@ -729,6 +765,10 @@ def handle_get(path: str, q: dict) -> dict:
                               for r in less.rules(db)]}
     if path == '/api/digests':
         return {'items': digest.history()}
+    if path == '/api/hits':
+        view = (q.get('view') or [''])[0]
+        with store.opened() as db:
+            return hits.overview(db, _str((q.get('seg') or [''])[0], 24), view if view in ('saved', 'follow') else '')
     if path == '/api/chat':
         return {'messages': assistant.history()}
     if path == '/api/config/tg/groups':

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from datetime import datetime
 from typing import Callable, Optional
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 
@@ -42,7 +42,8 @@ class Source:
 
     def backoff(self) -> None:
         self.fails += 1
-        self.next_run = time.time() + min(300, self.interval * (2 ** min(self.fails, 6)))   # 最多等 5 分钟，断网恢复后很快接上
+        # 最多等 5 分钟，断网恢复后很快接上；本来就隔很久的源（爆款雷达 1~2 小时）失败了也不会比平时抓得更勤
+        self.next_run = time.time() + min(max(300, self.interval), self.interval * (2 ** min(self.fails, 6)))
 
     def ok(self) -> None:
         self.fails = 0
@@ -153,7 +154,7 @@ def parse_feed(name: str) -> Callable:
                         if g.tag.split('}')[-1] in ('content', 'thumbnail') and g.get('url'):
                             image = g.get('url')
                             break
-            if name.startswith('gnews'):
+            if name.startswith('gnews') or name == 'hits_gnews_sg':
                 body = ''   # Google 新闻的描述只是标题链接，没用
                 image = ''
             out.append(item(name, uid, title, body, safe_url(link.strip()), when, image))
@@ -215,6 +216,48 @@ def telegram_urls(channels: list) -> Callable:
     return lambda watch: [(f'https://t.me/s/{c}', {}) for c in channels if CHANNEL_RE.match(c)]
 
 
+def parse_gnews_sg(text: str, url: str) -> list:
+    """爆款页的新加坡 Google 新闻搜索：记下是哪个搜索词搜出来的（本机初筛按它对应客户群）。"""
+    q = parse_qs(urlparse(url).query).get('q', [''])[0].replace(' when:7d', '')
+    out = parse_feed('hits_gnews_sg')(text, url)
+    for it in out:
+        it['query'] = q
+    return out
+
+
+def hits_sources() -> list:
+    """爆款雷达（hits.py）的来源：创客/设计/新品 + 新加坡本地。都是公开 RSS，间隔 30~120 分钟，不用抓太勤。
+    2026-12-30 在云端实测有内容的才放进来；Reddit、CNA 云端测不了，Make:、Fabbaloo 403，Kickstarter 406，
+    这几家改用 Google 新闻 site: 搜索（写在各客户群的 queries 里）。"""
+    from . import hits
+    feed = lambda n: parse_feed(n)   # noqa: E731
+    out = [
+        Source('hits_hackaday', '爆款·Hackaday', 3600, 'B', 'hits', fixed('https://hackaday.com/feed/'), feed('hits_hackaday')),
+        Source('hits_hackster', '爆款·Hackster', 3600, 'B', 'hits', fixed('https://www.hackster.io/news.atom'), feed('hits_hackster')),
+        Source('hits_cnx', '爆款·CNX Software', 3600, 'B', 'hits', fixed('https://www.cnx-software.com/feed/'), feed('hits_cnx')),
+        Source('hits_adafruit', '爆款·Adafruit 博客', 3600, 'B', 'hits', fixed('https://blog.adafruit.com/feed/'), feed('hits_adafruit')),
+        Source('hits_3dpi', '爆款·3D Printing Industry', 7200, 'B', 'hits', fixed('https://3dprintingindustry.com/feed/'), feed('hits_3dpi')),
+        Source('hits_prusa', '爆款·Prusa 博客', 7200, 'A', 'hits', fixed('https://blog.prusa3d.com/feed/'), feed('hits_prusa')),
+        Source('hits_yanko', '爆款·Yanko Design', 7200, 'B', 'hits', fixed('https://www.yankodesign.com/feed/'), feed('hits_yanko')),
+        Source('hits_petapixel', '爆款·PetaPixel', 3600, 'B', 'hits', fixed('https://petapixel.com/feed/'), feed('hits_petapixel')),
+        Source('hits_producthunt', '爆款·Product Hunt', 3600, 'C', 'hits', fixed('https://www.producthunt.com/feed'), feed('hits_producthunt')),
+        Source('hits_hn', '爆款·Hacker News', 3600, 'C', 'hits',
+               lambda w: [('https://hnrss.org/newest?q=ESP32&points=20', {}), ('https://hnrss.org/newest?q=3D+printed&points=30', {}),
+                          ('https://hnrss.org/newest?q=film+camera&points=30', {})], feed('hits_hn')),
+        Source('hits_reddit', '爆款·Reddit 社区', 3600, 'C', 'hits',
+               fixed('https://www.reddit.com/r/AnalogCommunity+analog+homeassistant+mechanicalkeyboards+esp32+functionalprint'
+                     '/top/.rss?t=day'), feed('hits_reddit')),
+        Source('hits_trends_sg', '爆款·新加坡热搜', 3600, 'B', 'hits', fixed('https://trends.google.com/trending/rss?geo=SG'),
+               feed('hits_trends_sg')),
+        Source('hits_tsl', '爆款·TheSmartLocal', 7200, 'B', 'hits', fixed('https://thesmartlocal.com/feed/'), feed('hits_tsl')),
+        Source('hits_vulcan', '爆款·Vulcan Post', 7200, 'B', 'hits', fixed('https://vulcanpost.com/feed/'), feed('hits_vulcan')),
+        Source('hits_gnews_sg', '爆款·新加坡 Google 新闻', 3600, 'B', 'hits', hits.gnews_sg, parse_gnews_sg),
+    ]
+    for s in out:
+        s.meta['hit'] = True
+    return out
+
+
 # 2026-11 在 Mini PC 上实测有更新的公开频道（C 级，传闻多）
 DEFAULT_TG = ['WalterBloomberg', 'WatcherGuru', 'BWEnews', 'wublockchainenglish', 'binance_announcements', 'unfolded']
 
@@ -239,7 +282,7 @@ def build_sources(env: dict) -> list:
         Source('coindesk', 'CoinDesk', 120, 'B', 'crypto',
                fixed('https://www.coindesk.com/arc/outboundfeeds/rss/'), parse_feed('coindesk')),
         Source('tg', 'Telegram 公开频道', 60, 'C', 'mixed', telegram_urls(tg), parse_telegram),
-    ]
+    ] + hits_sources()
     disabled = {s.strip() for s in (env.get('RADAR_DISABLED_SOURCES') or '').split(',') if s.strip()}
     if not env.get('RADAR_DISABLED_SOURCES'):
         disabled = {'yahoo'}   # 雅虎从 Mini PC 一直 429，默认关闭

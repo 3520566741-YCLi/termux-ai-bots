@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/feed.css">
 <link rel="stylesheet" href="css/digest.css">
+<link rel="stylesheet" href="css/hits.css">
 <link rel="stylesheet" href="css/vault.css">
 <link rel="stylesheet" href="css/chat.css">
 <link rel="stylesheet" href="css/settings.css">
@@ -26,11 +27,13 @@
 <script defer src="js/ui.js"></script>
 <script defer src="js/api.js"></script>
 <script defer src="js/mock.js"></script>
+<script defer src="js/mock-hits.js"></script>
 <script defer src="js/compose.js"></script>
 <script defer src="js/less.js"></script>
 <script defer src="js/player.js"></script>
 <script defer src="js/feed.js"></script>
 <script defer src="js/digest.js"></script>
+<script defer src="js/hits.js"></script>
 <script defer src="js/vault.js"></script>
 <script defer src="js/chat.js"></script>
 <script defer src="js/settings.js"></script>
@@ -45,6 +48,7 @@
   <main>
     <section class="page" id="page-feed" data-page="feed" aria-label="快讯"></section>
     <section class="page" id="page-digest" data-page="digest" aria-label="今天"></section>
+    <section class="page" id="page-hits" data-page="hits" aria-label="爆款"></section>
     <section class="page" id="page-vault" data-page="vault" aria-label="收藏"></section>
     <section class="page" id="page-chat" data-page="chat" aria-label="助手"></section>
     <section class="page" id="page-settings" data-page="settings" aria-label="设置"></section>
@@ -54,6 +58,7 @@
     <span class="tab-indicator" id="tab-indicator" aria-hidden="true"></span>
     <button class="tab press" data-tab="feed" aria-label="快讯"><span data-icon="news"></span><span>快讯</span></button>
     <button class="tab press" data-tab="digest" aria-label="今天"><span data-icon="sun"></span><span>今天</span></button>
+    <button class="tab press" data-tab="hits" aria-label="爆款"><span data-icon="flame"></span><span>爆款</span></button>
     <button class="tab press" data-tab="vault" aria-label="收藏"><span data-icon="vault"></span><span>收藏</span></button>
     <button class="tab press" data-tab="chat" aria-label="助手"><span data-icon="chat"></span><span>助手</span></button>
     <button class="tab press" data-tab="settings" aria-label="设置"><span data-icon="gear"></span><span>设置</span></button>

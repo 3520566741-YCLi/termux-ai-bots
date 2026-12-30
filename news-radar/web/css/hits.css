@@ -1,0 +1,137 @@
+/* Tidings · 爆款页（12-30）：机会卡 / 灵感果实 / 本周趋势 / 最新信号。实心内容卡，玻璃只在按钮。 */
+#page-hits .ht-sub { flex-wrap: wrap; }
+
+/* 客户群筛选条：横向滑动，不换行 */
+.ht-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 4px;
+  padding: 2px var(--gutter) 8px; scroll-padding: 0 var(--gutter); -webkit-overflow-scrolling: touch; }
+.ht-chips::-webkit-scrollbar { display: none; }
+.ht-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 999px;
+  border: 0; background: var(--bg-2); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500;
+  box-shadow: var(--card-shadow), inset 0 0 0 .5px var(--sep); white-space: nowrap; }
+.ht-chip.is-on { background: var(--ink); color: var(--bg-2); box-shadow: none; }
+.ht-chip-n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--fill); font-size: 12px;
+  line-height: 20px; text-align: center; font-weight: 600; }
+.ht-chip.is-on .ht-chip-n { background: color-mix(in srgb, var(--bg-2) 25%, transparent); }
+.ht-chip-sep { flex: none; width: .5px; margin: 6px 2px; background: var(--sep); }
+
+.ht-body > .section-h { margin-top: 24px; }
+.ht-note { display: flex; gap: 6px; align-items: flex-start; margin: 14px 4px 0; font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+.ht-note svg.i { margin-top: 3px; flex: none; color: var(--tint); }
+
+/* ---------- 机会卡 ---------- */
+.ht-card, .ht-fruit { padding: 16px 16px 8px; }
+.ht-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 22px; }
+.ht-head .grow { flex: 1; }
+.ht-head .chip svg.i { width: 12px; height: 12px; }
+.ht-pushed { color: var(--ink-3); display: inline-flex; }
+.ht-title { margin: 10px 0 8px; font-size: 20px; line-height: 1.3; font-weight: 700; letter-spacing: .1px; overflow-wrap: anywhere; }
+.ht-meters { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
+.ht-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.ht-dots { display: inline-flex; gap: 3px; }
+.ht-dots i { width: 14px; height: 6px; border-radius: 3px; background: var(--fill-2); }
+.ht-meter[data-k="p"] .ht-dots i.on { background: var(--green); }
+.ht-meter[data-k="u"] .ht-dots i.on { background: var(--orange); }
+.ht-signal { margin: 0 0 8px; font-size: 15px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.ht-why { margin: 0 0 4px; font-size: 15px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.ht-why b { color: var(--ink); font-weight: 600; }
+
+.ht-sec { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 12px 0 6px; }
+.ht-ideas { margin-top: 4px; }
+.ht-idea { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; font-size: 15px; line-height: 1.45; }
+.ht-idea-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ht-kind { flex: none; display: inline-grid; place-items: center; width: 58px; height: 22px; padding: 0; border-radius: 7px;
+  font-size: 12px; font-weight: 600; margin-top: 1px; }
+.ht-kind[data-k="print"] { background: color-mix(in srgb, var(--indigo) 14%, transparent); color: var(--indigo); }
+.ht-kind[data-k="hw"] { background: color-mix(in srgb, var(--teal) 16%, transparent); color: color-mix(in srgb, var(--teal) 70%, var(--ink)); }
+.ht-kind[data-k="custom"] { background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--amber); }
+.ht-kind[data-k="service"] { background: color-mix(in srgb, var(--pink) 13%, transparent); color: var(--pink); }
+
+.ht-lines { margin-top: 10px; border-radius: var(--r-sm); background: var(--bg-3); padding: 4px 12px; }
+.ht-line { display: flex; gap: 10px; padding: 8px 0; font-size: 14px; line-height: 1.45; }
+.ht-line + .ht-line { border-top: .5px solid var(--sep); }
+.ht-line-k { flex: none; width: 76px; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-weight: 500; align-self: flex-start; padding-top: 1px; }
+.ht-line-k svg.i { width: 13px; height: 13px; }
+.ht-line-v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ht-line.next .ht-line-k { color: var(--green); }
+.ht-line.next .ht-line-v { font-weight: 600; }
+
+/* 依据（原资讯） */
+.ht-src { margin-top: 8px; }
+.ht-src-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 2px; border: 0; background: none;
+  color: var(--tint); font: inherit; font-size: 14px; }
+.ht-src-chev { transition: transform .25s var(--ease); }
+.ht-src-btn[aria-expanded="true"] .ht-src-chev { transform: rotate(90deg); }
+.ht-src-list { border-radius: var(--r-sm); background: var(--bg-3); overflow: hidden; margin-bottom: 4px; }
+.ht-src-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; color: var(--ink); text-decoration: none; min-height: 44px; }
+.ht-src-row + .ht-src-row { border-top: .5px solid var(--sep); }
+.ht-src-row svg.i { color: var(--ink-3); flex: none; }
+.ht-src-t { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.ht-src-m { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+
+/* 四个按钮：等宽，44pt 点击区 */
+.ht-acts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin: 6px -8px 0; border-top: .5px solid var(--sep); padding-top: 2px; }
+.ht-act { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; border: 0;
+  background: none; border-radius: var(--r-sm); color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 500; }
+.ht-act svg.i { width: 20px; height: 20px; }
+.ht-act.on { color: var(--tint); }
+.ht-act.on svg.i { fill: currentColor; }
+.ht-act:active { background: var(--fill); }
+
+/* ---------- 灵感果实 ---------- */
+.ht-fruit { background: linear-gradient(160deg, color-mix(in srgb, var(--green) 9%, var(--bg-2)) 0%, var(--bg-2) 62%);
+  box-shadow: var(--card-shadow), inset 0 0 0 .5px color-mix(in srgb, var(--green) 28%, transparent); }
+.ht-fruit-k { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; color: var(--green); margin-right: 2px; }
+.ht-fr-step, .ht-fr-mine { display: flex; gap: 10px; margin-top: 12px; padding: 0 12px; font-size: 15px; line-height: 1.45; }
+.ht-fr-k { flex: none; width: 76px; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink-2); font-weight: 500;
+  align-self: flex-start; padding-top: 2px; }
+.ht-fr-k svg.i { width: 13px; height: 13px; }
+.ht-fr-v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ht-fr-v b { font-weight: 600; }
+.ht-fr-p { display: block; color: var(--ink-2); margin-top: 2px; }
+.ht-fr-mine { border-radius: var(--r-sm); background: color-mix(in srgb, var(--green) 11%, var(--bg-2)); padding: 10px 12px; }
+.ht-fr-mine .ht-fr-k { color: var(--green); }
+.ht-fr-mine .ht-fr-v { font-weight: 600; }
+
+/* ---------- 本周趋势 ---------- */
+.ht-week { margin-top: 6px; background: linear-gradient(160deg, color-mix(in srgb, var(--indigo) 10%, var(--bg-2)) 0%, var(--bg-2) 70%);
+  box-shadow: var(--card-shadow), inset 0 0 0 .5px color-mix(in srgb, var(--indigo) 25%, transparent); }
+.ht-week-k { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: var(--indigo); }
+.ht-week-d { margin-left: auto; font-weight: 400; color: var(--ink-2); }
+.ht-week-h { margin: 8px 0 6px; font-size: 20px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+.ht-trend { padding: 10px 0; }
+.ht-trend + .ht-trend { border-top: .5px solid var(--sep); }
+.ht-trend-n { font-size: 15px; font-weight: 600; }
+.ht-trend-e { font-size: 14px; color: var(--ink-2); line-height: 1.45; margin-top: 2px; overflow-wrap: anywhere; }
+.ht-trend-s { font-size: 14px; line-height: 1.45; margin-top: 2px; overflow-wrap: anywhere; }
+.ht-focus { margin-top: 6px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--bg-3); font-size: 14px; line-height: 1.45; }
+
+/* ---------- 最新信号 ---------- */
+.ht-sig { text-decoration: none; color: var(--ink); align-items: flex-start; }
+.ht-sig-t { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ht-lscore { flex: none; min-width: 26px; height: 22px; margin-top: 1px; border-radius: 7px; background: var(--fill); color: var(--ink-2);
+  font-size: 12px; font-weight: 600; line-height: 22px; text-align: center; font-variant-numeric: tabular-nums; }
+.ht-foot { margin-top: 18px; }
+
+.ht-banner { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.ht-banner .sub { font-size: 13px; color: var(--ink-2); }
+.ht-banner.is-err { color: var(--red); }
+.ht-banner.is-err .sub, .ht-banner.is-err b { color: var(--ink); }
+
+/* ---------- 调整弹层 ---------- */
+.ht-add { display: inline-flex; align-items: center; gap: 6px; color: var(--tint); }
+.ht-time { font: inherit; font-size: 17px; color: var(--tint); border: 0; background: var(--fill); border-radius: 8px; padding: 6px 10px; min-height: 36px; }
+.ht-prof-card { padding: 12px; }
+.ht-prof { width: 100%; border: 0; background: var(--bg-3); border-radius: var(--r-sm); padding: 10px 12px; font: inherit; font-size: 15px;
+  line-height: 1.5; color: var(--ink); resize: vertical; }
+.ht-prof-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.ht-prof-foot .sub { font-size: 13px; color: var(--ink-2); }
+.ht-form { display: flex; flex-direction: column; gap: 14px; padding-bottom: 6px; }
+.ht-field { display: flex; flex-direction: column; gap: 6px; }
+.ht-field-l { font-size: 13px; color: var(--ink-2); font-weight: 500; }
+.ht-field-h { font-size: 12px; color: var(--ink-3); }
+.ht-field input:not(.switch), .ht-field textarea { width: 100%; border: 0; background: var(--bg-2); border-radius: var(--r-sm); padding: 11px 12px;
+  font: inherit; font-size: 16px; color: var(--ink); box-shadow: inset 0 0 0 .5px var(--sep); }
+.ht-field textarea { resize: vertical; line-height: 1.45; }
+.ht-field-row { display: flex; gap: 14px; align-items: flex-end; }
+.ht-field-row > .ht-field:first-child { flex: 1; }
+.ht-sw { align-items: flex-end; padding-bottom: 6px; }

@@ -464,7 +464,8 @@
     if (sending) { R.toast('Vesper 还在回上一句，稍等一下'); R.go('chat'); return; }
     R.go('chat');
     const t = String(item.title || '').replace(/\s+/g, ' ').trim();
-    const go = () => send('展开讲讲这条：' + (t.length > 60 ? t.slice(0, 59) + '…' : t), item.id);
+    const short = t.length > 60 ? t.slice(0, 59) + '…' : t;
+    const go = () => item.hit ? send('帮我把这个想深一点：「' + short + '」', { hit: item.id }) : send('展开讲讲这条：' + short, item.id);
     // 聊天记录还在加载：等加载完再发，免得刚发的这句被加载结果盖掉（最多等 6 秒）
     let tries = 0;
     (function wait() { if (loadState === 'loading' && tries++ < 30) setTimeout(wait, 200); else go(); })();

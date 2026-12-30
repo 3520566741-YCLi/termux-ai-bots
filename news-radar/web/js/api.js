@@ -59,7 +59,9 @@
     digests: () => request('GET', '/api/digests'),
     digestGenerate: () => request('POST', '/api/digest/generate', {}, { timeout: 150000 }),
     chat: () => request('GET', '/api/chat'),
-    chatSend: (text, item_id) => request('POST', '/api/chat', item_id ? { text, item_id } : { text }, { timeout: 60000 }),
+    // ref：资讯编号，或 { hit: 爆款卡编号 }（爆款页「问 Vesper」）
+    chatSend: (text, ref) => request('POST', '/api/chat', ref && typeof ref === 'object' ? { text, hit_id: ref.hit } : ref ? { text, item_id: ref } : { text }, { timeout: 60000 }),
+    hits: p => request('GET', '/api/hits?' + new URLSearchParams(Object.entries(p || {}).filter(([, v]) => v !== '' && v != null))),
     today: () => request('GET', '/api/today'),
     less: () => request('GET', '/api/less'),
     lessOptions: item_id => request('POST', '/api/less/options', { item_id }),
