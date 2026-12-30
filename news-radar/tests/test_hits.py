@@ -17,11 +17,13 @@ FAKE = {
     'cards': [
         {'seg': 'desk-maker', 'title': '桌面旋钮信息屏', 'signal': 'ESP32 旋钮屏 50 美元上市', 'why': '桌搭人群愿意买',
          'ideas': [{'kind': '3D打印', 'text': '可换面板外壳'}, {'kind': '乱写', 'text': '套件'}], 'edge': '每月出新面板',
-         'risk': '屏幕供货', 'next': '打印三种外壳', 'potential': 5, 'urgency': 4, 'window': '4~8 周', 'refs': [None]},
+         'risk': '屏幕供货', 'next': '打印三种外壳', 'potential': 5, 'urgency': 4, 'window': '4~8 周', 'gate': {'fresh': '50 美元旋钮屏刚上市', 'gap': '新加坡买不到现成的', 'doable': '现成模组 + 打印外壳'}, 'refs': [None]},
+        {'seg': 'desk-maker', 'title': '新加坡不缺的卡', 'refs': [None], 'gate': {'fresh': 'x', 'gap': '', 'doable': 'y'}},
         {'seg': 'nope', 'title': '没依据的卡', 'refs': [999999], 'potential': 5, 'urgency': 5},
     ],
     'fruits': [{'seg': 'film-photo', 'from': 'Telesin 手机握把', 'point': '一个握把配长焦', 'sg': '新加坡地铁通勤拍街景',
-                'mine': '可定制胶片风手机握把', 'refs': [None]},
+                'mine': '可定制胶片风手机握把', 'gate': {'fresh': '50 美元旋钮屏刚上市', 'gap': '新加坡买不到现成的', 'doable': '现成模组 + 打印外壳'}, 'refs': [None]},
+               {'from': '没门槛', 'mine': 'y', 'refs': [None]},
                {'from': '没引用', 'mine': 'x', 'refs': []}],
     'note': '今天桌面硬件信号多',
 }
@@ -85,7 +87,9 @@ class HitsTests(ServerBase):
             ids = [r['id'] for r in db.execute('SELECT id FROM hit_items ORDER BY id')]
         fake = json.loads(json.dumps(FAKE))
         fake['cards'][0]['refs'] = [ids[0], 424242]
+        fake['cards'][1]['refs'] = [ids[0]]                           # 有依据但「新加坡缺」是空的
         fake['fruits'][0]['refs'] = [ids[1]]
+        fake['fruits'][1]['refs'] = [ids[1]]                          # 有依据但没写三条门槛
         with mock.patch.object(llm, 'chat_json', return_value=fake) as m:
             run = hits.analyze({'DEEPSEEK_API_KEY': 'x'}, manual=manual)
         return run, ids, m
@@ -97,6 +101,8 @@ class HitsTests(ServerBase):
         self.assertEqual(len(run['cards']), 1)                         # 没依据的卡丢掉
         c = run['cards'][0]
         self.assertEqual(c['refs'], [ids[0]])                          # 不存在的编号去掉
+        self.assertEqual(set(c['gate']), {'fresh', 'gap', 'doable'})   # 三条门槛都留着给页面显示
+        self.assertIn('三条必须同时满足', m.call_args.args[1])
         self.assertEqual([i['kind'] for i in c['ideas']], ['3D打印', '定制'])
         self.assertEqual(len(run['fruits']), 1)
         self.assertEqual(run['fruits'][0]['kind'], 'fruit')

@@ -112,6 +112,16 @@
     return el('div.ht-line' + (cls ? '.' + cls : ''), el('span.ht-line-k', R.icon(icon, 'xs'), label), el('div.ht-line-v', str(text)));
   }
 
+  // 他定的三条硬门槛：前沿 / 新加坡缺 / 做得出（旧卡没有就不显示）
+  const GATE = [['fresh', '前沿'], ['gap', '新加坡缺'], ['doable', '做得出']];
+  function gate(x) {
+    const g = x && x.gate;
+    if (!g || !GATE.some(([k]) => str(g[k]).trim())) return null;
+    return el('div.ht-gate', { 'aria-label': '三条都满足' },
+      ...GATE.map(([k, label]) => str(g[k]).trim() ? el('div.ht-gate-row',
+        el('span.ht-gate-k', R.icon('check', 'xs'), label), el('span.ht-gate-v', str(g[k]))) : null));
+  }
+
   function card(c) {
     const head = el('div.ht-head',
       c.seg_name || segName(c.seg) ? el('span.chip.tint', c.seg_name || segName(c.seg)) : null,
@@ -127,6 +137,7 @@
       el('div.ht-meters', meter('潜力', c.potential, 'p'), meter('紧迫', c.urgency, 'u')),
       c.signal ? el('p.ht-signal', str(c.signal)) : null,
       c.why ? el('p.ht-why', el('b', '为什么是机会 '), str(c.why)) : null,
+      gate(c),
       ideas,
       el('div.ht-lines',
         line('shield', '怎么领先', c.edge),
@@ -144,6 +155,7 @@
       el('div.ht-fr-step', el('span.ht-fr-k', R.icon('globe', 'xs'), '借鉴'), el('div.ht-fr-v', el('b', str(f.from)),
         f.point ? el('span.ht-fr-p', str(f.point)) : null)),
       f.sg ? el('div.ht-fr-step', el('span.ht-fr-k', R.icon('pin', 'xs'), '新加坡化'), el('div.ht-fr-v', str(f.sg))) : null,
+      gate(f),
       el('div.ht-fr-mine', el('span.ht-fr-k', R.icon('spark', 'xs'), '你的版本'), el('div.ht-fr-v', str(f.mine))),
       sourcesBlock(f),
       actions(f));
